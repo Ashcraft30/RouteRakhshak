@@ -1,0 +1,6 @@
+flask
+supabase
+joblib
+scikit-learn
+requests
+groq
