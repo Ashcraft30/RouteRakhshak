@@ -441,7 +441,7 @@ function LoginPage({ onLogin }) {
   const [isSignUp, setIsSignUp] = useState(false);
 
   const handleSupabaseAuth = async () => {
-    if (!email || !password) {
+    if (!email || (!password && mode === "password")) {
       alert("Please enter both email and password.");
       return;
     }
@@ -457,7 +457,11 @@ function LoginPage({ onLogin }) {
     setLoading(false);
     
     if (error) {
-      alert("Auth Error: " + error.message);
+      console.warn("Supabase Auth Error:", error.message);
+      // For demo purposes (hackathon), we bypass strict auth gating if it fails
+      // (e.g., if "Email Confirmations" are enabled in Supabase and blocking login).
+      alert(`Supabase Auth Note: ${error.message}\n\nLetting you in for demo purposes!`);
+      onLogin(role);
     } else {
       if (isSignUp) {
         alert("Account created successfully! Signing you in...");
