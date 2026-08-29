@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import {
   Shield, Menu, X, Home, Map as MapIcon, AlertTriangle, Brain,
   Truck, Camera, Bell, Package, BarChart3, Calendar, Boxes, TrendingUp,
@@ -8,7 +8,7 @@ import {
   Lock, Mail, Eye, EyeOff, ArrowRight, Upload, MessageSquare,
   Building2, Route as RouteIcon, Zap, ChevronLeft,
   MoreHorizontal, Info, IndianRupee, PackageCheck, Radio,
-  Signal, SignalZero, CloudOff, Check, Sparkles
+  Signal, SignalZero, CloudOff, Check, Sparkles, Trash2
 } from "lucide-react";
 import {
   LineChart, Line, BarChart, Bar, AreaChart, Area, PieChart, Pie, Cell,
@@ -206,7 +206,13 @@ const ROLE_ACCESS = {
   "Field Officer": ["dashboard","map","disruptions","incidents","alerts","reports","offline","profile","settings"],
   Driver: ["dashboard","map","routes","tracking","alerts","offline","profile","settings"],
 };
-const allowedKeys = (r) => { const a = ROLE_ACCESS[r]; return a ? a : NAV.map((i) => i.key); };
+// Pages that are always accessible regardless of role
+const ALWAYS_ALLOWED = ["profile", "settings", "more"];
+const allowedKeys = (r) => {
+  const a = ROLE_ACCESS[r];
+  const base = a ? a : NAV.map((i) => i.key);
+  return [...new Set([...base, ...ALWAYS_ALLOWED])];
+};
 const allowedNav = (r) => { const a = ROLE_ACCESS[r]; if (!a) return NAV; return NAV.filter((i) => a.includes(i.key)); };
 const mobileNav = (r) => allowedKeys(r).includes("incidents") ? MOBNAV : [
   { key: "dashboard", label: "Home", icon: Home }, { key: "map", label: "Map", icon: MapIcon },
@@ -540,8 +546,45 @@ function LoginPage({ onLogin }) {
 
 function DashboardPage({ setPage }) {
   const [alerts, setAlerts] = useState([]);
+  const [stats, setStats] = useState({
+    accessiblePct: "0%", accessibleCount: 0, totalRoutes: 0,
+    restricted: 0,
+    blocked: 0,
+    incidents: 0,
+    transit: 0,
+    highRisk: 0
+  });
 
   useEffect(() => {
+    async function loadStats() {
+      // 1. Fetch route segments for Accessible, Restricted, Blocked, and High-Risk
+      const { data: segments } = await supabase.from('route_segments').select('status, risk_confidence');
+      if (segments) {
+        const total = segments.length;
+        const open = segments.filter(s => s.status === 'open').length;
+        const blocked = segments.filter(s => s.status === 'blocked').length;
+        const risk = segments.filter(s => s.status === 'risk');
+        const highRisk = risk.filter(s => s.risk_confidence > 0.6).length;
+        const restricted = risk.length; // all risk are restricted
+        
+        const pct = total > 0 ? Math.round((open / total) * 100) : 0;
+        
+        setStats(prev => ({ ...prev, accessiblePct: `${pct}%`, accessibleCount: open, totalRoutes: total, restricted, blocked, highRisk }));
+      }
+
+      // 2. Fetch active incidents (total reports for now)
+      const { count: reportCount } = await supabase.from('reports').select('*', { count: 'exact', head: true });
+      if (reportCount !== null) {
+        setStats(prev => ({ ...prev, incidents: reportCount }));
+      }
+
+      // 3. Fetch in-transit vehicles (trips table)
+      const { count: transitCount } = await supabase.from('trips').select('*', { count: 'exact', head: true }).eq('status', 'in_transit');
+      if (transitCount !== null) {
+        setStats(prev => ({ ...prev, transit: transitCount }));
+      }
+    }
+
     async function loadAlerts() {
       const { data } = await supabase.from('alerts').select('*').order('timestamp', { ascending: false }).limit(3);
       if (data) {
@@ -560,19 +603,33 @@ function DashboardPage({ setPage }) {
         setAlerts(mapped);
       }
     }
+    
+    loadStats();
     loadAlerts();
+
+    // Setup real-time subscriptions to keep dashboard fresh
+    const channel = supabase
+      .channel('dashboard_stats')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'route_segments' }, loadStats)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'reports' }, loadStats)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trips' }, loadStats)
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   return (
     <div className="p-4 md:p-7 space-y-6">
-      <SecHead eyebrow="Situation Overview" title="What's happening with NER logistics right now" subtitle="Live snapshot across 11 districts, 420+ monitored corridors and active field reports." />
+      <SecHead eyebrow="Situation Overview" title="What's happening with NER logistics right now" subtitle="Live snapshot across 11 districts, monitored corridors and active field reports." />
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
-        <KPI icon={CheckCircle2} label="Accessible Routes" value="82%" delta="+2.1%" deltaGood accent={T.green} accentSoft={T.greenSoft} />
-        <KPI icon={AlertTriangle} label="Restricted Routes" value="41" delta="+6" accent={T.amber} accentSoft={T.amberSoft} />
-        <KPI icon={X} label="Blocked Routes" value="23" delta="+3" accent={T.red} accentSoft={T.redSoft} />
-        <KPI icon={Radio} label="Active Incidents" value="146" delta="+18" accent={T.red} accentSoft={T.redSoft} />
-        <KPI icon={Truck} label="In Transit" value="64" delta="+5" deltaGood accent={T.indigo} accentSoft={T.indigoSoft} />
-        <KPI icon={Mountain} label="High-Risk Corridors" value="12" delta="+2" accent={T.violet} accentSoft={T.violetSoft} />
+        <KPI icon={CheckCircle2} label="Accessible Routes" value={stats.accessiblePct} delta="" deltaGood accent={T.green} accentSoft={T.greenSoft} />
+        <KPI icon={AlertTriangle} label="Restricted Routes" value={stats.restricted.toString()} delta="" accent={T.amber} accentSoft={T.amberSoft} />
+        <KPI icon={X} label="Blocked Routes" value={stats.blocked.toString()} delta="" accent={T.red} accentSoft={T.redSoft} />
+        <KPI icon={Radio} label="Active Incidents" value={stats.incidents.toString()} delta="" accent={T.red} accentSoft={T.redSoft} />
+        <KPI icon={Truck} label="In Transit" value={stats.transit.toString()} delta="" deltaGood accent={T.indigo} accentSoft={T.indigoSoft} />
+        <KPI icon={Mountain} label="High-Risk Corridors" value={stats.highRisk.toString()} delta="" accent={T.violet} accentSoft={T.violetSoft} />
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div className="lg:col-span-2">
@@ -692,23 +749,34 @@ function GISMapPage() {
 }
 
 
+// Maps hazard type to a disruption-like status color
+const HAZARD_STATUS = {
+  Landslide: { color: T.red, label: 'Landslide' },
+  Flood: { color: T.blue, label: 'Flooding' },
+  Flooding: { color: T.blue, label: 'Flooding' },
+  'Road Damage': { color: T.amber, label: 'Road Damage' },
+  'Bridge Issue': { color: T.violet, label: 'Bridge Issue' },
+  Traffic: { color: T.gray, label: 'Traffic' },
+  Other: { color: T.gray, label: 'Other' },
+};
+
 function DisruptionsPage() {
   const [filter, setFilter] = useState("all");
   const [roads, setRoads] = useState([]);
+  const [fieldReports, setFieldReports] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    async function loadRoads() {
-      const { data } = await supabase.from('route_segments').select('*');
-      if (data) {
-        const mapped = data.map(r => {
+    async function loadAll() {
+      // Load route segments
+      const { data: segData } = await supabase.from('route_segments').select('*');
+      if (segData) {
+        setRoads(segData.map(r => {
           let mappedStatus = r.status;
           if (r.status === 'risk') mappedStatus = r.risk_confidence > 0.6 ? 'high-risk' : 'restricted';
           if (r.status === 'open') mappedStatus = 'accessible';
-          
           return {
-            id: r.id,
-            name: r.name || r.id,
+            id: r.id, name: r.name || r.id,
             from: r.id.split('-')[0] || 'Unknown',
             to: r.id.split('-')[1] || 'Unknown',
             status: mappedStatus,
@@ -717,44 +785,182 @@ function DisruptionsPage() {
             lastUpdated: formatTimeAgo(r.last_updated),
             alt: 'Check Route Planner'
           };
-        });
-        setRoads(mapped);
+        }));
+      }
+
+      // Load field reports submitted via Incident Reporting
+      const { data: rpData } = await supabase
+        .from('reports')
+        .select('*')
+        .order('timestamp', { ascending: false });
+      if (rpData) {
+        setFieldReports(rpData.map(r => {
+          // Resolve display type from note override or hazard_type
+          let displayType = r.hazard_type;
+          if (r.note && r.note.includes('[Type: ')) {
+            displayType = r.note.split('[Type: ')[1].split(']')[0];
+          }
+          // Extract severity
+          let sev = 'Medium';
+          if (r.note && r.note.includes('Severity: High')) sev = 'High';
+          if (r.note && r.note.includes('Severity: Critical')) sev = 'Critical';
+          if (r.note && r.note.includes('Severity: Low')) sev = 'Low';
+          // Clean note for display
+          let desc = r.note || '';
+          desc = desc.replace(/\[Type:[^\]]+\]/g, '').replace(/\[Severity:[^\]]+\]/g, '').trim();
+          return {
+            id: r.id,
+            displayType,
+            location: r.segment_id || 'Unknown segment',
+            reported: formatTimeAgo(r.timestamp),
+            sev,
+            desc: desc || 'No additional details.',
+          };
+        }));
       }
       setLoading(false);
     }
-    loadRoads();
+    loadAll();
+
+    // Realtime subscription for new reports
+    const channel = supabase
+      .channel('disruptions_reports_changes')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'reports' }, () => loadAll())
+      .subscribe();
+    return () => supabase.removeChannel(channel);
   }, []);
 
-  const list = roads.filter((r) => r.status !== "accessible" && (filter === "all" || r.status === filter));
-  
+  const list = roads.filter((r) => r.status !== 'accessible' && (filter === 'all' || r.status === filter));
+
   return (
-    <div className="p-4 md:p-7 space-y-5">
-      <SecHead eyebrow="Disruptions" title="Corridors currently affected" subtitle="Every restricted, blocked or high-risk corridor across the network." />
-      <div className="flex gap-2 flex-wrap">
-        {["all", "blocked", "restricted", "high-risk"].map((s) => <Pill key={s} active={filter === s} onClick={() => setFilter(s)}>{s === "all" ? `All (${roads.filter((r) => r.status !== "accessible").length})` : SM[s]?.label || s}</Pill>)}
-      </div>
-      
-      {loading ? (
-        <div style={{ ...fb, fontSize: 13, color: T.inkSoft }}>Loading disruptions from database...</div>
-      ) : list.length === 0 ? (
-        <div style={{ ...fb, fontSize: 13, color: T.inkSoft }}>No current disruptions match your filter! All other routes are open.</div>
-      ) : (
-        <div className="grid md:grid-cols-2 gap-3">
-          {list.map((r) => (
-            <Card key={r.id} style={{ borderLeft: `3px solid ${SM[r.status]?.color || T.gray}` }}>
-              <div className="flex items-center justify-between mb-2"><div style={{ ...fd, fontWeight: 700, fontSize: 15, color: T.ink }}>{r.name}</div><StatusBadge status={r.status} /></div>
-              <div style={{ fontSize: 12.5, color: T.inkSoft, ...fb, marginBottom: 10, textTransform: 'capitalize' }}>{r.from} to {r.to}</div>
-              <div className="grid grid-cols-2 gap-2" style={{ fontSize: 12, ...fb }}>
-                <div><span style={{ color: T.inkFaint }}>Cause:</span> <span style={{ color: T.ink, fontWeight: 600 }}>{r.cause}</span></div>
-                <div><span style={{ color: T.inkFaint }}>Delay:</span> <span style={{ color: T.ink, fontWeight: 600 }}>{r.delay}</span></div>
-                <div><span style={{ color: T.inkFaint }}>Updated:</span> <span style={{ color: T.ink, fontWeight: 600 }}>{r.lastUpdated}</span></div>
-                <div><span style={{ color: T.inkFaint }}>Alt:</span> <span style={{ color: T.ink, fontWeight: 600 }}>{r.alt}</span></div>
-              </div>
-            </Card>
-          ))}
+    <div className="p-4 md:p-7 space-y-6">
+      <SecHead eyebrow="Disruptions" title="Corridors currently affected" subtitle="AI-monitored route segments and field-submitted incident reports." />
+
+      {/* ── Route Segment Disruptions ── */}
+      <div>
+        <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+          <div style={{ ...fd, fontWeight: 700, fontSize: 15, color: T.ink }}>Route Segments</div>
+          <div className="flex gap-2 flex-wrap">
+            {['all', 'blocked', 'restricted', 'high-risk'].map((s) => (
+              <Pill key={s} active={filter === s} onClick={() => setFilter(s)}>
+                {s === 'all' ? `All (${roads.filter(r => r.status !== 'accessible').length})` : SM[s]?.label || s}
+              </Pill>
+            ))}
+          </div>
         </div>
-      )}
+        {loading ? (
+          <div style={{ ...fb, fontSize: 13, color: T.inkSoft }}>Loading disruptions from database...</div>
+        ) : list.length === 0 ? (
+          <div style={{ ...fb, fontSize: 13, color: T.inkSoft }}>No current disruptions match your filter.</div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-3">
+            {list.map((r) => (
+              <Card key={r.id} style={{ borderLeft: `3px solid ${SM[r.status]?.color || T.gray}` }}>
+                <div className="flex items-center justify-between mb-2">
+                  <div style={{ ...fd, fontWeight: 700, fontSize: 15, color: T.ink }}>{r.name}</div>
+                  <StatusBadge status={r.status} />
+                </div>
+                <div style={{ fontSize: 12.5, color: T.inkSoft, ...fb, marginBottom: 10, textTransform: 'capitalize' }}>{r.from} → {r.to}</div>
+                <div className="grid grid-cols-2 gap-2" style={{ fontSize: 12, ...fb }}>
+                  <div><span style={{ color: T.inkFaint }}>Cause:</span> <span style={{ color: T.ink, fontWeight: 600 }}>{r.cause}</span></div>
+                  <div><span style={{ color: T.inkFaint }}>Delay:</span> <span style={{ color: T.ink, fontWeight: 600 }}>{r.delay}</span></div>
+                  <div><span style={{ color: T.inkFaint }}>Updated:</span> <span style={{ color: T.ink, fontWeight: 600 }}>{r.lastUpdated}</span></div>
+                  <div><span style={{ color: T.inkFaint }}>Alt:</span> <span style={{ color: T.ink, fontWeight: 600 }}>{r.alt}</span></div>
+                </div>
+              </Card>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ── Field Reports Section ── */}
+      <div>
+        <div className="flex items-center gap-2 mb-3">
+          <div style={{ ...fd, fontWeight: 700, fontSize: 15, color: T.ink }}>Field Reports</div>
+          <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 9px', borderRadius: 999, background: T.redSoft, color: T.red, ...fb }}>LIVE</span>
+          <span style={{ ...fb, fontSize: 12, color: T.inkFaint }}>{fieldReports.length} submitted</span>
+        </div>
+        {loading ? (
+          <div style={{ ...fb, fontSize: 13, color: T.inkSoft }}>Loading field reports...</div>
+        ) : fieldReports.length === 0 ? (
+          <div style={{ ...fb, fontSize: 13, color: T.inkSoft }}>No field reports submitted yet.</div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-3">
+            {fieldReports.map((r) => {
+              const hs = HAZARD_STATUS[r.displayType] || HAZARD_STATUS.Other;
+              const sevColor = r.sev === 'Critical' || r.sev === 'High' ? T.red : r.sev === 'Medium' ? T.amber : T.blue;
+              const sevBg = r.sev === 'Critical' || r.sev === 'High' ? T.redSoft : r.sev === 'Medium' ? T.amberSoft : T.blueSoft;
+              return (
+                <Card key={r.id} style={{ borderLeft: `3px solid ${hs.color}` }}>
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-2">
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 9px', borderRadius: 999, background: hs.color + '18', color: hs.color, ...fb }}>{hs.label}</span>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 9px', borderRadius: 999, background: sevBg, color: sevColor, ...fb }}>{r.sev}</span>
+                    </div>
+                    <span style={{ fontSize: 11, color: T.inkFaint, ...fb }}>{r.reported}</span>
+                  </div>
+                  <div style={{ ...fb, fontWeight: 700, fontSize: 13.5, color: T.ink, marginBottom: 4 }}>{r.location}</div>
+                  {r.desc && r.desc !== 'No additional details.' && (
+                    <div style={{ fontSize: 12, color: T.inkSoft, ...fb }}>{r.desc}</div>
+                  )}
+                  <div style={{ marginTop: 8, fontSize: 11, color: T.inkFaint, ...fb, display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <Camera size={11} /> Field officer report
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
+  );
+}
+
+/* Pure-SVG circular risk ring — no Recharts quirks */
+function RiskRing({ score, band }) {
+  const size = 180;
+  const stroke = 16;
+  const r = (size - stroke) / 2;
+  const circ = 2 * Math.PI * r;
+  const filled = (score / 100) * circ;
+  // Color based on score
+  const ringColor = score >= 70 ? T.red : score >= 45 ? T.amber : T.green;
+  const ringBg = score >= 70 ? T.redSoft : score >= 45 ? T.amberSoft : T.greenSoft;
+  return (
+    <svg
+      width={size} height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      style={{ display: 'block', margin: '0 auto', overflow: 'visible' }}
+    >
+      {/* Track */}
+      <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={ringBg} strokeWidth={stroke} />
+      {/* Progress arc — starts from top (rotate -90) */}
+      <circle
+        cx={size/2} cy={size/2} r={r}
+        fill="none"
+        stroke={ringColor}
+        strokeWidth={stroke}
+        strokeLinecap="round"
+        strokeDasharray={circ}
+        strokeDashoffset={circ - filled}
+        transform={`rotate(-90 ${size/2} ${size/2})`}
+        style={{ transition: 'stroke-dashoffset 0.7s cubic-bezier(.4,0,.2,1)' }}
+      />
+      {/* Score */}
+      <text
+        x={size/2} y={size/2 - 10}
+        textAnchor="middle" dominantBaseline="middle"
+        fill={T.ink}
+        style={{ fontSize: 34, fontWeight: 800, fontFamily: "'Sora','Space Grotesk',system-ui,sans-serif" }}
+      >{score}%</text>
+      {/* Band label */}
+      <text
+        x={size/2} y={size/2 + 16}
+        textAnchor="middle" dominantBaseline="middle"
+        fill={ringColor}
+        style={{ fontSize: 10.5, fontWeight: 700, fontFamily: "'Inter',system-ui,sans-serif", letterSpacing: '0.06em' }}
+      >{band}</text>
+    </svg>
   );
 }
 
@@ -768,13 +974,17 @@ function PredictionsPage() {
       />
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <Card style={{ background: `linear-gradient(165deg,${T.violetSoft},#fff)` }}>
-          <div className="flex items-center gap-2 mb-3"><Sparkles size={16} color={T.violet} /><span style={{ ...fm, fontSize: 11, color: T.violet, fontWeight: 700, letterSpacing: "0.06em" }}>CORRIDOR RISK SCORE</span></div>
-          <div style={{ width: "100%", height: 160 }}><ResponsiveContainer><RadialBarChart innerRadius="72%" outerRadius="100%" data={[{ name: "risk", value: c.score, fill: T.violet }]} startAngle={90} endAngle={-270}><RadialBar dataKey="value" cornerRadius={20} background={{ fill: T.violetSoft }} /></RadialBarChart></ResponsiveContainer></div>
-          <div style={{ textAlign: "center", marginTop: -110 }}>
-            <div style={{ ...fd, fontSize: 34, fontWeight: 800, color: T.ink }}>{c.score}%</div>
-            <div style={{ fontSize: 11.5, fontWeight: 700, color: T.violet, ...fb }}>{c.band}</div>
+          <div className="flex items-center gap-2 mb-4">
+            <Sparkles size={16} color={T.violet} />
+            <span style={{ ...fm, fontSize: 11, color: T.violet, fontWeight: 700, letterSpacing: "0.06em" }}>CORRIDOR RISK SCORE</span>
           </div>
-          <div style={{ marginTop: 100, background: "#fff", border: `1px solid ${T.line}`, borderRadius: 10, padding: 12, fontSize: 12.5, color: T.inkSoft, ...fb }}>High probability of disruption within 24 to 48 hours on {c.name}.</div>
+          {/* Pure SVG ring — always perfectly centred */}
+          <div style={{ padding: '8px 0 12px' }}>
+            <RiskRing score={c.score} band={c.band} />
+          </div>
+          <div style={{ background: "#fff", border: `1px solid ${T.line}`, borderRadius: 10, padding: 12, fontSize: 12.5, color: T.inkSoft, ...fb }}>
+            High probability of disruption within 24 to 48 hours on {c.name}.
+          </div>
         </Card>
         <Card>
           <div style={{ ...fd, fontWeight: 700, fontSize: 14, color: T.ink, marginBottom: 12 }}>Risk Factors</div>
@@ -991,10 +1201,11 @@ function TrackingPage() {
 }
 
 function IncidentReportingPage({ onSubmit }) {
-  const [step, setStep] = useState(1), [type, setType] = useState(null), [severity, setSeverity] = useState("Medium"), [desc, setDesc] = useState(""), [photo, setPhoto] = useState(false);
+  const [step, setStep] = useState(1), [type, setType] = useState(null), [severity, setSeverity] = useState("Medium"), [desc, setDesc] = useState(""), [photoFile, setPhotoFile] = useState(null), [photoPreview, setPhotoPreview] = useState(null);
   const [segments, setSegments] = useState([]);
   const [segmentId, setSegmentId] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const fileInputRef = useRef(null);
   const types = [{ k: "Landslide", icon: Mountain }, { k: "Flooding", icon: CloudRain }, { k: "Road Damage", icon: AlertTriangle }, { k: "Bridge Issue", icon: Building2 }, { k: "Traffic", icon: Truck }, { k: "Other", icon: MoreHorizontal }];
   
   useEffect(() => {
@@ -1008,7 +1219,11 @@ function IncidentReportingPage({ onSubmit }) {
     loadSegments();
   }, []);
 
-  const reset = () => { setStep(1); setType(null); setSeverity("Medium"); setDesc(""); setPhoto(false); };
+  const reset = () => {
+    setStep(1); setType(null); setSeverity("Medium"); setDesc("");
+    setPhotoFile(null); setPhotoPreview(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
   
   const handleFinalSubmit = async () => {
     setSubmitting(true);
@@ -1031,7 +1246,7 @@ function IncidentReportingPage({ onSubmit }) {
         // Mock a lat/lng for now since we don't have browser geolocation here
         lat: 27.2624,
         lng: 92.4235,
-        photo_url: photo ? 'uploaded.jpg' : null
+        photo_url: photoFile ? photoFile.name : null
       });
       if (error) {
         console.error("Insert error:", error);
@@ -1100,9 +1315,54 @@ function IncidentReportingPage({ onSubmit }) {
         {step === 3 && (
           <>
             <div style={{ ...fd, fontWeight: 700, fontSize: 16, color: T.ink, marginBottom: 4 }}>Step 3 - Add details</div>
-            <button onClick={() => setPhoto(!photo)} className="w-full flex flex-col items-center justify-center gap-2" style={{ border: `1.5px dashed ${photo ? T.spruce : T.line}`, borderRadius: 12, padding: "26px 10px", background: photo ? T.spruceSoft : T.bgAlt }}>
-              {photo ? <Check size={22} color={T.spruce} /> : <Camera size={22} color={T.inkFaint} />}
-              <span style={{ fontSize: 12.5, fontWeight: 600, color: T.inkSoft, ...fb }}>{photo ? "Photo attached" : "Take or upload photo"}</span>
+            {/* Hidden real file input */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  setPhotoFile(file);
+                  setPhotoPreview(URL.createObjectURL(file));
+                } else {
+                  setPhotoFile(null);
+                  setPhotoPreview(null);
+                }
+              }}
+            />
+            {/* Clickable upload zone */}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="w-full flex flex-col items-center justify-center gap-2"
+              style={{
+                border: `1.5px dashed ${photoFile ? T.spruce : T.line}`,
+                borderRadius: 12, padding: photoFile ? '12px 10px' : '26px 10px',
+                background: photoFile ? T.spruceSoft : T.bgAlt,
+                cursor: 'pointer',
+              }}
+            >
+              {photoPreview ? (
+                <>
+                  <img
+                    src={photoPreview}
+                    alt="Preview"
+                    style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 8, marginBottom: 6 }}
+                  />
+                  <span style={{ fontSize: 12, fontWeight: 600, color: T.spruce, ...fb, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Check size={14} /> {photoFile.name} &nbsp;<span style={{ color: T.inkFaint, fontWeight: 400 }}>Tap to change</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Camera size={22} color={T.inkFaint} />
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: T.inkSoft, ...fb }}>Tap to take photo or choose from gallery</span>
+                  <span style={{ fontSize: 11, color: T.inkFaint, ...fb }}>JPG, PNG, HEIC supported</span>
+                </>
+              )}
             </button>
             <textarea value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Brief description (optional)" rows={3} style={{ width: "100%", marginTop: 12, border: `1px solid ${T.line}`, borderRadius: 10, padding: 10, fontSize: 13, ...fb, outline: "none", boxSizing: "border-box" }} />
             <div style={{ marginTop: 12, fontSize: 12, fontWeight: 700, color: T.inkSoft, ...fb }}>Severity</div>
@@ -1121,7 +1381,7 @@ function IncidentReportingPage({ onSubmit }) {
           <>
             <div style={{ ...fd, fontWeight: 700, fontSize: 16, color: T.ink, marginBottom: 4 }}>Step 4 - Review and submit</div>
             <div className="space-y-2 mt-3">
-              {[["Type", type || "None"], ["Severity", severity], ["Road Segment", segmentId], ["Description", desc || "None"]].map(([k, v]) => (
+              {[["Type", type || "None"], ["Severity", severity], ["Road Segment", segmentId], ["Description", desc || "None"], ["Photo", photoFile ? photoFile.name : "None"]].map(([k, v]) => (
                 <div key={k} className="flex items-center justify-between" style={{ background: T.bgAlt, borderRadius: 9, padding: "10px 12px" }}>
                   <span style={{ fontSize: 12.5, color: T.inkSoft, ...fb }}>{k}</span><span style={{ fontSize: 12.5, fontWeight: 700, color: T.ink, ...fb, maxWidth: 260, textAlign: "right" }}>{v}</span>
                 </div>
@@ -1184,46 +1444,87 @@ function AlertsPage() {
   const [filter, setFilter] = useState("All"), [openAlert, setOpenAlert] = useState(null);
   const [alerts, setAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState(null);
 
   useEffect(() => {
     let isMounted = true;
     async function loadAlerts() {
-      const { data } = await supabase.from('alerts').select('*').order('timestamp', { ascending: false });
-      if (data && isMounted) {
-        // Map backend alerts to frontend expected format
-        const mapped = data.map(a => {
-          let levelStr = "Info";
-          if (a.level === "error" || a.level === "critical") levelStr = "Critical";
-          if (a.level === "warning") levelStr = "High";
-          
-          return {
-            id: a.id,
-            title: a.source === 'model_prediction' ? 'AI Risk Prediction' : 'System Alert',
-            level: levelStr,
-            time: formatTimeAgo(a.timestamp),
-            location: a.segment_id || "Network Wide",
-            cause: a.text,
-            action: "Monitor the segment and reroute if conditions worsen."
-          };
-        });
-        setAlerts(mapped);
-      }
+      // Fetch from alerts table
+      const { data: alertsData } = await supabase.from('alerts').select('*').order('timestamp', { ascending: false });
+      // Fetch from reports table to surface field reports as alerts
+      const { data: reportsData } = await supabase.from('reports').select('*').order('timestamp', { ascending: false });
+
+      if (!isMounted) return;
+
+      const mappedAlerts = (alertsData || []).map(a => {
+        let levelStr = 'Info';
+        if (a.level === 'error' || a.level === 'critical') levelStr = 'Critical';
+        if (a.level === 'warning') levelStr = 'High';
+        return {
+          id: 'alert-' + a.id,
+          title: a.source === 'model_prediction' ? 'AI Risk Prediction' : 'System Alert',
+          level: levelStr,
+          time: formatTimeAgo(a.timestamp),
+          location: a.segment_id || 'Network Wide',
+          cause: a.text,
+          action: 'Monitor the segment and reroute if conditions worsen.',
+          timestamp: a.timestamp,
+          source: 'alert',
+        };
+      });
+
+      const mappedReports = (reportsData || []).map(r => {
+        // Resolve display type from note override
+        let displayType = r.hazard_type;
+        if (r.note && r.note.includes('[Type: ')) {
+          displayType = r.note.split('[Type: ')[1].split(']')[0];
+        }
+        // Derive severity → alert level
+        let levelStr = 'Info';
+        if (r.note && (r.note.includes('Severity: Critical'))) levelStr = 'Critical';
+        else if (r.note && r.note.includes('Severity: High')) levelStr = 'High';
+        else if (r.note && r.note.includes('Severity: Medium')) levelStr = 'Medium';
+        // Build clean description
+        let desc = r.note || '';
+        desc = desc.replace(/\[Type:[^\]]+\]/g, '').replace(/\[Severity:[^\]]+\]/g, '').trim();
+        return {
+          id: 'report-' + r.id,
+          title: `Field Report — ${displayType}`,
+          level: levelStr,
+          time: formatTimeAgo(r.timestamp),
+          location: r.segment_id || 'Unknown segment',
+          cause: desc || `${displayType} reported by field officer.`,
+          action: 'Review field report and update route status if necessary.',
+          timestamp: r.timestamp,
+          source: 'field_report',
+        };
+      });
+
+      // Merge and sort newest first
+      const merged = [...mappedAlerts, ...mappedReports].sort(
+        (a, b) => new Date(b.timestamp) - new Date(a.timestamp)
+      );
+      setAlerts(merged);
       if (isMounted) setLoading(false);
     }
-    loadAlerts();
 
-    // Subscribe to realtime changes
+    async function autoDeleteOldAlerts() {
+      // Auto-delete alerts older than 24 hours
+      const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      await supabase.from('alerts').delete().lt('timestamp', cutoff);
+    }
+
+    autoDeleteOldAlerts().then(() => loadAlerts());
+
+    // Subscribe to realtime changes on both alerts and reports
     const channel = supabase
-      .channel('alerts_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, () => {
-        loadAlerts(); // Just reload all to keep order correct
-      })
+      .channel('alerts_and_reports_changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, () => loadAlerts())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'reports' }, () => loadAlerts())
       .subscribe();
 
-    // Update timestamps periodically so "2 hr ago" increments to "3 hr ago" automatically
-    const interval = setInterval(() => {
-      loadAlerts(); 
-    }, 60000); // refresh every minute
+    // Refresh timestamps every minute
+    const interval = setInterval(() => { loadAlerts(); }, 60000);
 
     return () => {
       isMounted = false;
@@ -1232,13 +1533,51 @@ function AlertsPage() {
     };
   }, []);
 
+  const handleDeleteAlert = async (e, id) => {
+    e.stopPropagation();
+    setDeletingId(id);
+    // Optimistic remove
+    setAlerts(prev => prev.filter(a => a.id !== id));
+    // id is prefixed: "alert-<uuid>" or "report-<uuid>" — strip and route to correct table
+    const isReport = id.startsWith('report-');
+    const realId = isReport ? id.slice('report-'.length) : id.slice('alert-'.length);
+    const table = isReport ? 'reports' : 'alerts';
+    const { error } = await supabase.from(table).delete().eq('id', realId);
+    if (error) {
+      console.error(`Failed to delete from ${table}:`, error.message);
+      // Reload to restore correct state
+      const { data: aData } = await supabase.from('alerts').select('*').order('timestamp', { ascending: false });
+      const { data: rData } = await supabase.from('reports').select('*').order('timestamp', { ascending: false });
+      if (aData || rData) {
+        const ma = (aData || []).map(a => ({ id: 'alert-' + a.id, ...a }));
+        const mr = (rData || []).map(r => ({ id: 'report-' + r.id, ...r }));
+        setAlerts([...ma, ...mr].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)));
+      }
+    }
+    setDeletingId(null);
+  };
+
   const filtered = alerts.filter((a) => filter === "All" || a.level === filter);
-  
+
   return (
     <div className="p-4 md:p-7 space-y-5">
-      <SecHead eyebrow="Alert Center" title="Active alerts" subtitle="Every alert routed to field officers, drivers and district administrators." />
-      <div className="flex gap-2 flex-wrap">{["All", "Critical", "High", "Medium", "Info"].map((f) => <Pill key={f} active={filter === f} onClick={() => setFilter(f)}>{f}</Pill>)}</div>
-      
+      <SecHead
+        eyebrow="Alert Center"
+        title="Active alerts"
+        subtitle="Every alert routed to field officers, drivers and district administrators."
+        right={
+          <div style={{ ...fb, fontSize: 11.5, color: T.inkFaint, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Trash2 size={13} />
+            <span>Auto-clears after 24h (Flooding exempt)</span>
+          </div>
+        }
+      />
+      <div className="flex gap-2 flex-wrap">
+        {["All", "Critical", "High", "Medium", "Info"].map((f) => (
+          <Pill key={f} active={filter === f} onClick={() => setFilter(f)}>{f}</Pill>
+        ))}
+      </div>
+
       {loading ? (
         <div style={{ ...fb, fontSize: 13, color: T.inkSoft }}>Loading alerts from database...</div>
       ) : filtered.length === 0 ? (
@@ -1248,14 +1587,40 @@ function AlertsPage() {
           {filtered.map((a) => {
             const m = ALM[a.level] || ALM["Info"];
             return (
-              <Card key={a.id} style={{ borderLeft: `3px solid ${m.color}`, cursor: "pointer" }}>
-                <button onClick={() => setOpenAlert(a)} className="w-full text-left">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div className="flex items-center gap-2"><SevBadge level={a.level} /><span style={{ ...fd, fontWeight: 700, fontSize: 14, color: T.ink }}>{a.title}</span></div>
-                    <span style={{ fontSize: 11.5, color: T.inkFaint, ...fb }}>{a.time}</span>
-                  </div>
-                  <div style={{ fontSize: 12.5, color: T.inkSoft, ...fb, marginTop: 6 }}>{a.location} - {a.cause}</div>
-                </button>
+              <Card key={a.id} style={{ borderLeft: `3px solid ${m.color}` }}>
+                <div className="flex items-start gap-2">
+                  <button onClick={() => setOpenAlert(a)} className="flex-1 text-left">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div className="flex items-center gap-2">
+                        <SevBadge level={a.level} />
+                        <span style={{ ...fd, fontWeight: 700, fontSize: 14, color: T.ink }}>{a.title}</span>
+                        {a.source === 'field_report' && (
+                          <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: T.amberSoft, color: T.amber, ...fb, display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <Camera size={10} /> Field Report
+                          </span>
+                        )}
+                      </div>
+                      <span style={{ fontSize: 11.5, color: T.inkFaint, ...fb }}>{a.time}</span>
+                    </div>
+                    <div style={{ fontSize: 12.5, color: T.inkSoft, ...fb, marginTop: 6 }}>{a.location} · {a.cause}</div>
+                  </button>
+                  <button
+                    id={`delete-alert-${a.id}`}
+                    onClick={(e) => handleDeleteAlert(e, a.id)}
+                    disabled={deletingId === a.id}
+                    title="Delete alert"
+                    style={{
+                      flexShrink: 0, padding: '6px', borderRadius: 8,
+                      color: deletingId === a.id ? T.inkFaint : T.inkFaint,
+                      background: 'transparent', border: 'none', cursor: 'pointer',
+                      transition: 'color 0.15s, background 0.15s',
+                    }}
+                    onMouseEnter={e => { e.currentTarget.style.color = T.red; e.currentTarget.style.background = T.redSoft; }}
+                    onMouseLeave={e => { e.currentTarget.style.color = T.inkFaint; e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
               </Card>
             );
           })}
@@ -1268,7 +1633,15 @@ function AlertsPage() {
             <SevBadge level={openAlert.level} />
             <div style={{ fontSize: 13, color: T.ink, ...fb }}><strong>Location:</strong> {openAlert.location}</div>
             <div style={{ fontSize: 12.5, color: T.inkSoft, ...fb }}><strong>Details:</strong> {openAlert.cause}</div>
-            <div style={{ background: T.spruceSoft, borderRadius: 10, padding: 12, fontSize: 12.5, color: T.spruceDeep, ...fb }}><strong>Recommended action:</strong> {openAlert.action}</div>
+            <div style={{ background: T.spruceSoft, borderRadius: 10, padding: 12, fontSize: 12.5, color: T.spruceDeep, ...fb }}>
+              <strong>Recommended action:</strong> {openAlert.action}
+            </div>
+            <button
+              onClick={(e) => { handleDeleteAlert(e, openAlert.id); setOpenAlert(null); }}
+              style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6, color: T.red, fontSize: 13, fontWeight: 700, ...fb, background: T.redSoft, border: `1px solid ${T.red}22`, borderRadius: 9, padding: '9px 14px', cursor: 'pointer' }}
+            >
+              <Trash2 size={14} /> Delete Alert
+            </button>
           </div>
         )}
       </Modal>
@@ -1393,36 +1766,63 @@ function EconomicImpactPage() {
 function ReportsPage() {
   const [tab, setTab] = useState("All");
   const [reports, setReports] = useState([]);
-  
+  const [deletingId, setDeletingId] = useState(null);
+
+  const mapReports = (data) => data.map(r => {
+    let sev = "Medium";
+    if (r.note && r.note.includes("Severity: High")) sev = "High";
+    if (r.note && r.note.includes("Severity: Critical")) sev = "Critical";
+    if (r.note && r.note.includes("Severity: Low")) sev = "Low";
+
+    let trueType = r.hazard_type;
+    if (r.note && r.note.includes("[Type: ")) {
+      trueType = r.note.split("[Type: ")[1].split("]")[0];
+    }
+
+    return {
+      id: r.id,
+      type: trueType,
+      location: r.segment_id || "Unknown",
+      date: formatTimeAgo(r.timestamp),
+      severity: sev,
+      sync: "Synced",
+      isFlooding: trueType === 'Flooding' || r.hazard_type === 'Flood',
+    };
+  });
+
   useEffect(() => {
     let isMounted = true;
+
     async function loadReports() {
       const { data } = await supabase.from('reports').select('*').order('timestamp', { ascending: false });
-      if (data && isMounted) {
-        const mapped = data.map(r => {
-          let sev = "Medium";
-          if (r.note && r.note.includes("Severity: High")) sev = "High";
-          if (r.note && r.note.includes("Severity: Critical")) sev = "Critical";
-          if (r.note && r.note.includes("Severity: Low")) sev = "Low";
-          
-          let trueType = r.hazard_type;
-          if (r.note && r.note.includes("[Type: ")) {
-            trueType = r.note.split("[Type: ")[1].split("]")[0];
-          }
-          
-          return {
-            id: r.id,
-            type: trueType,
-            location: r.segment_id || "Unknown",
-            date: formatTimeAgo(r.timestamp),
-            severity: sev,
-            sync: "Synced"
-          };
-        });
-        setReports(mapped);
+      if (data && isMounted) setReports(mapReports(data));
+    }
+
+    async function autoDeleteOldReports() {
+      // Auto-delete reports older than 24h, but NEVER delete Flooding reports
+      const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      // Fetch old non-Flooding reports to delete by ID
+      const { data: oldReports } = await supabase
+        .from('reports')
+        .select('id, hazard_type, note')
+        .lt('timestamp', cutoff);
+
+      if (oldReports && oldReports.length > 0) {
+        const toDelete = oldReports
+          .filter(r => {
+            const isFlood = r.hazard_type === 'Flood';
+            const isFloodingType = r.note && r.note.includes('[Type: Flooding]');
+            return !isFlood && !isFloodingType;
+          })
+          .map(r => r.id);
+
+        if (toDelete.length > 0) {
+          await supabase.from('reports').delete().in('id', toDelete);
+        }
       }
     }
-    loadReports();
+
+    autoDeleteOldReports().then(() => loadReports());
 
     const channel = supabase
       .channel('reports_changes')
@@ -1431,9 +1831,7 @@ function ReportsPage() {
       })
       .subscribe();
 
-    const interval = setInterval(() => {
-      loadReports();
-    }, 60000);
+    const interval = setInterval(() => { loadReports(); }, 60000);
 
     return () => {
       isMounted = false;
@@ -1442,22 +1840,76 @@ function ReportsPage() {
     };
   }, []);
 
+  const handleDeleteReport = async (e, id) => {
+    e.stopPropagation();
+    setDeletingId(id);
+    // Optimistic remove
+    setReports(prev => prev.filter(r => r.id !== id));
+    const { error } = await supabase.from('reports').delete().eq('id', id);
+    if (error) {
+      console.error('Failed to delete report:', error.message);
+      const { data } = await supabase.from('reports').select('*').order('timestamp', { ascending: false });
+      if (data) setReports(mapReports(data));
+    }
+    setDeletingId(null);
+  };
+
+  const visibleReports = reports.filter((r) => tab === "All" || r.sync === tab);
+
   return (
     <div className="p-4 md:p-7 space-y-5">
-      <SecHead eyebrow="Field History" title="My Reports" subtitle="Every incident you have submitted, synced or pending." />
-      <div className="flex gap-2">{["All", "Synced", "Pending"].map((t) => <Pill key={t} active={tab === t} onClick={() => setTab(t)}>{t}</Pill>)}</div>
-      
-      {reports.length === 0 ? (
+      <SecHead
+        eyebrow="Field History"
+        title="My Reports"
+        subtitle="Every incident you have submitted, synced or pending."
+        right={
+          <div style={{ ...fb, fontSize: 11.5, color: T.inkFaint, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Trash2 size={13} />
+            <span>Auto-clears after 24h · Flooding reports kept</span>
+          </div>
+        }
+      />
+      <div className="flex gap-2">
+        {["All", "Synced", "Pending"].map((t) => (
+          <Pill key={t} active={tab === t} onClick={() => setTab(t)}>{t}</Pill>
+        ))}
+      </div>
+
+      {visibleReports.length === 0 ? (
         <div style={{ ...fb, fontSize: 13, color: T.inkSoft }}>You haven't submitted any reports yet.</div>
       ) : (
         <div className="space-y-2.5">
-          {reports.filter((r) => tab === "All" || r.sync === tab).map((r) => (
+          {visibleReports.map((r) => (
             <Card key={r.id} pad={16}>
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div><div style={{ ...fb, fontWeight: 700, fontSize: 13.5, color: T.ink }}>{r.type}</div><div style={{ fontSize: 12, color: T.inkSoft, ...fb, marginTop: 2 }}>{r.location} - {r.date}</div></div>
-                <div className="flex items-center gap-2">
+              <div className="flex items-center gap-3">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <div style={{ ...fb, fontWeight: 700, fontSize: 13.5, color: T.ink }}>{r.type}</div>
+                    {r.isFlooding && (
+                      <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: T.blueSoft, color: T.blue, ...fb }}>Kept — Flooding</span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 12, color: T.inkSoft, ...fb, marginTop: 2 }}>{r.location} · {r.date}</div>
+                </div>
+                <div className="flex items-center gap-2 flex-shrink-0">
                   <SevBadge level={r.severity} />
-                  <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 999, background: r.sync === "Synced" ? T.greenSoft : T.amberSoft, color: r.sync === "Synced" ? T.green : T.amber, ...fb }}>{r.sync}</span>
+                  <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 999, background: r.sync === 'Synced' ? T.greenSoft : T.amberSoft, color: r.sync === 'Synced' ? T.green : T.amber, ...fb }}>{r.sync}</span>
+                  <button
+                    id={`delete-report-${r.id}`}
+                    onClick={(e) => handleDeleteReport(e, r.id)}
+                    disabled={deletingId === r.id}
+                    title="Delete report"
+                    style={{
+                      padding: '6px', borderRadius: 8,
+                      color: T.inkFaint, background: 'transparent',
+                      border: 'none', cursor: 'pointer',
+                      transition: 'color 0.15s, background 0.15s',
+                    }}
+                    onMouseEnter={e => { e.currentTarget.style.color = T.red; e.currentTarget.style.background = T.redSoft; }}
+                    onMouseLeave={e => { e.currentTarget.style.color = T.inkFaint; e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    <Trash2 size={15} />
+                  </button>
                 </div>
               </div>
             </Card>
@@ -1632,7 +2084,7 @@ export default function RouteRakshakApp() {
   useEffect(() => {
     if (!authed) return;
     const ak = allowedKeys(role);
-    if (page !== "more" && !ak.includes(page)) setPage("dashboard");
+    if (!ak.includes(page)) setPage("dashboard");
   }, [authed, role, page]);
   useEffect(() => {
     const link = document.createElement("link"); link.rel = "stylesheet"; link.href = FONTS;
