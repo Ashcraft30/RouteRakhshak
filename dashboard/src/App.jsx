@@ -85,12 +85,34 @@ const SM = {
   "high-risk": { label: "High Risk", color: T.violet, bg: T.violetSoft },
 };
 const VEHICLES = [
-  { id: "AS01AB1234", cargo: "Medicines", origin: "Guwahati", destination: "Tawang", speed: 42, fuel: 68, eta: "02:30 PM", risk: "medium", status: "In Transit", x: 250, y: 250 },
-  { id: "AR07CD4410", cargo: "Food grains", origin: "Itanagar", destination: "Bomdila", speed: 0, fuel: 34, eta: "Delayed", risk: "high", status: "Delayed", x: 330, y: 235 },
-  { id: "ML02EF7788", cargo: "Fuel", origin: "Silchar", destination: "Aizawl", speed: 51, fuel: 82, eta: "05:10 PM", risk: "low", status: "In Transit", x: 255, y: 500 },
-  { id: "NL05GH9021", cargo: "Medical supplies", origin: "Kohima", destination: "Imphal", speed: 38, fuel: 55, eta: "04:15 PM", risk: "medium", status: "In Transit", x: 390, y: 435 },
-  { id: "AS09IJ3345", cargo: "Construction material", origin: "Guwahati", destination: "Shillong", speed: 46, fuel: 71, eta: "01:05 PM", risk: "low", status: "In Transit", x: 175, y: 365 },
-  { id: "TR03KL5567", cargo: "FMCG", origin: "Agartala", destination: "Shillong", speed: 0, fuel: 90, eta: "07:20 PM", risk: "low", status: "Delivered", x: 145, y: 460 },
+  {
+    id: "AS01AB1234", cargo: "Essential Medicines", origin: "Guwahati", destination: "Tawang",
+    speed: 42, fuel: 68, eta: "4h 20m", risk: "high", status: "On Route", x: 250, y: 250,
+    // Detail panel fields
+    currentLocation: "Bomdila", routeRisk: "HIGH",
+    riskReason: "Heavy rainfall + landslide risk 18 km ahead",
+    alternateRoute: "Alternate Route B", alternateDelay: "+42 min",
+    priority: "HIGH", priorityNote: "Essential medicines — high-priority delivery",
+  },
+  {
+    id: "AS02CD5678", cargo: "Food Supplies", origin: "Guwahati", destination: "Bomdila",
+    speed: 0, fuel: 52, eta: "6h 10m", risk: "medium", status: "Delayed", x: 300, y: 235,
+    currentLocation: "Tezpur", routeRisk: "MEDIUM",
+    riskReason: "Waterlogging reported on NH-15 near Bhalukpong",
+    alternateRoute: "Via Balipara bypass", alternateDelay: "+25 min",
+    priority: "MEDIUM", priorityNote: "Food supplies — schedule-sensitive delivery",
+  },
+  {
+    id: "MN03EF9012", cargo: "Construction Material", origin: "Guwahati", destination: "Imphal",
+    speed: 38, fuel: 61, eta: "8h 30m", risk: "high", status: "At Risk", x: 390, y: 435,
+    currentLocation: "Kohima", routeRisk: "HIGH",
+    riskReason: "Road damage + landslide susceptibility on NH-29",
+    alternateRoute: "NH-2 via Dimapur", alternateDelay: "+55 min",
+    priority: "NORMAL", priorityNote: "Construction material — standard priority",
+  },
+  { id: "ML02EF7788", cargo: "Fuel", origin: "Silchar", destination: "Aizawl", speed: 51, fuel: 82, eta: "5h 10m", risk: "low", status: "In Transit", x: 255, y: 500, currentLocation: "Haflong", routeRisk: "LOW", riskReason: "Route clear", alternateRoute: null, alternateDelay: null, priority: "NORMAL", priorityNote: "" },
+  { id: "AS09IJ3345", cargo: "Construction material", origin: "Guwahati", destination: "Shillong", speed: 46, fuel: 71, eta: "1h 05m", risk: "low", status: "In Transit", x: 175, y: 365, currentLocation: "Byrnihat", routeRisk: "LOW", riskReason: "Route clear", alternateRoute: null, alternateDelay: null, priority: "NORMAL", priorityNote: "" },
+  { id: "TR03KL5567", cargo: "FMCG", origin: "Agartala", destination: "Shillong", speed: 0, fuel: 90, eta: "Delivered", risk: "low", status: "Delivered", x: 145, y: 460, currentLocation: "Shillong", routeRisk: "LOW", riskReason: "", alternateRoute: null, alternateDelay: null, priority: "NORMAL", priorityNote: "" },
 ];
 const ALERTS = [
   { id: "a1", level: "Critical", title: "NH-13 corridor blocked near Bomdila", location: "Bomdila to Tawang", time: "12 min ago", cause: "Landslide", action: "Reroute all Tawang-bound cargo via NH-13A immediately." },
@@ -318,10 +340,10 @@ function Toast({ message, show }) {
 /* ============================================================
    MAP COMPONENT
    ============================================================ */
-function NERMap({ height = 420, showVehicles = false, showRisk = true, selectedRoad, onSelectRoad, filterStatus = "all", plannedRoute }) {
+function NERMap({ height = 420, showVehicles = false, showRisk = true, selectedRoad, onSelectRoad, filterStatus = "all", plannedRoute, vehicleMarker, riskMarker }) {
   return (
     <div style={{ position: "relative", width: "100%", height, borderRadius: 14, overflow: "hidden", border: `1px solid ${T.line}` }}>
-      <RouteMap height={height} plannedRoute={plannedRoute} />
+      <RouteMap height={height} plannedRoute={plannedRoute} vehicleMarker={vehicleMarker} riskMarker={riskMarker} />
     </div>
   );
 }
@@ -548,6 +570,158 @@ function LoginPage({ onLogin }) {
   );
 }
 
+/* ============================================================
+   LIVE WEATHER CONDITIONS (Open-Meteo — free, no API key)
+   ============================================================ */
+const NER_WEATHER_CITIES = [
+  { name: "Guwahati",  lat: 26.1158, lng: 91.7086, corridor: "NH-27 / NH-17" },
+  { name: "Bomdila",   lat: 27.2645, lng: 92.4158, corridor: "NH-13" },
+  { name: "Shillong",  lat: 25.5788, lng: 91.8933, corridor: "NH-6 / NH-40" },
+  { name: "Imphal",    lat: 24.817,  lng: 93.9368, corridor: "NH-29 / NH-37" },
+  { name: "Aizawl",   lat: 23.7307, lng: 92.7173, corridor: "NH-315 / NH-6" },
+  { name: "Tezpur",   lat: 26.6338, lng: 92.8009, corridor: "NH-15" },
+];
+
+/* WMO weather code → { label, emoji, riskTier } */
+function wmoInfo(code) {
+  if (code === 0)              return { label: "Clear sky",          emoji: "☀️",  risk: "none" };
+  if (code <= 2)               return { label: "Partly cloudy",      emoji: "⛅",  risk: "none" };
+  if (code === 3)              return { label: "Overcast",            emoji: "☁️",  risk: "none" };
+  if (code <= 49)              return { label: "Fog / mist",         emoji: "🌫️",  risk: "low"  };
+  if (code <= 59)              return { label: "Drizzle",             emoji: "🌦️",  risk: "low"  };
+  if (code <= 69)              return { label: "Rain showers",        emoji: "🌧️",  risk: "medium"};
+  if (code <= 79)              return { label: "Snow / sleet",        emoji: "🌨️",  risk: "medium"};
+  if (code <= 84)              return { label: "Rain showers",        emoji: "🌧️",  risk: "medium"};
+  if (code <= 94)              return { label: "Thunderstorm",        emoji: "⛈️",  risk: "high"  };
+  return                              { label: "Thunderstorm + hail", emoji: "🌩️",  risk: "high"  };
+}
+
+function useWeatherConditions() {
+  const [weather, setWeather] = useState(null);
+  const [lastFetched, setLastFetched] = useState(null);
+
+  async function fetchWeather() {
+    const lats = NER_WEATHER_CITIES.map(c => c.lat).join(",");
+    const lngs = NER_WEATHER_CITIES.map(c => c.lng).join(",");
+    try {
+      const res = await fetch(
+        `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lngs}` +
+        `&current=temperature_2m,precipitation,weathercode,windspeed_10m,relativehumidity_2m` +
+        `&timezone=Asia%2FKolkata&forecast_days=1`
+      );
+      const json = await res.json();
+      // API returns array when multiple locations are requested
+      const arr = Array.isArray(json) ? json : [json];
+      const mapped = arr.map((d, i) => ({
+        city:      NER_WEATHER_CITIES[i]?.name     || "Unknown",
+        corridor:  NER_WEATHER_CITIES[i]?.corridor || "",
+        temp:      d.current.temperature_2m,
+        precip:    d.current.precipitation,
+        humidity:  d.current.relativehumidity_2m,
+        wind:      d.current.windspeed_10m,
+        code:      d.current.weathercode,
+        ...wmoInfo(d.current.weathercode),
+      }));
+      setWeather(mapped);
+      setLastFetched(new Date());
+    } catch (e) {
+      console.warn("Weather fetch failed:", e.message);
+    }
+  }
+
+  useEffect(() => {
+    fetchWeather();
+    const interval = setInterval(fetchWeather, 15 * 60 * 1000); // refresh every 15 min
+    return () => clearInterval(interval);
+  }, []);
+
+  return { weather, lastFetched, refetch: fetchWeather };
+}
+
+const RISK_PILL = {
+  none:   null,
+  low:    { bg: T.greenSoft,  c: T.green,  label: "LOW RISK" },
+  medium: { bg: T.amberSoft,  c: T.amber,  label: "MODERATE" },
+  high:   { bg: T.redSoft,    c: T.red,    label: "HIGH RISK" },
+};
+
+function LiveConditionsCard({ weather, lastFetched, onRefetch }) {
+  const ts = lastFetched
+    ? lastFetched.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })
+    : null;
+  return (
+    <Card pad={16}>
+      <div className="flex items-center justify-between mb-3">
+        <div>
+          <div style={{ ...fm, fontSize: 11, letterSpacing: "0.08em", color: T.spruce, fontWeight: 700, textTransform: "uppercase" }}>Live Conditions</div>
+          <div style={{ ...fd, fontSize: 15, fontWeight: 700, color: T.ink }}>Current weather across NER corridors</div>
+        </div>
+        <div className="flex items-center gap-3">
+          {ts && <span style={{ fontSize: 11, color: T.inkFaint, ...fb }}>Updated {ts}</span>}
+          <button
+            onClick={onRefetch}
+            title="Refresh"
+            style={{ color: T.spruce, background: T.spruceSoft, border: `1px solid ${T.spruce}33`, borderRadius: 8, padding: "5px 8px", display: "flex", alignItems: "center" }}
+          >
+            <RefreshCw size={13} />
+          </button>
+        </div>
+      </div>
+
+      {!weather ? (
+        <div style={{ ...fb, fontSize: 13, color: T.inkSoft }}>Fetching live weather data…</div>
+      ) : (
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          {weather.map(w => {
+            const pill = RISK_PILL[w.risk];
+            const rainAlert = w.precip > 0;
+            return (
+              <div
+                key={w.city}
+                style={{
+                  background: w.risk === "high" ? T.redSoft : w.risk === "medium" ? T.amberSoft : T.bgAlt,
+                  border: `1px solid ${w.risk === "high" ? T.red + "44" : w.risk === "medium" ? T.amber + "44" : T.line}`,
+                  borderRadius: 12,
+                  padding: "12px 10px",
+                }}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span style={{ ...fm, fontSize: 12, fontWeight: 700, color: T.ink }}>{w.city}</span>
+                  <span style={{ fontSize: 16 }}>{w.emoji}</span>
+                </div>
+                <div style={{ ...fd, fontSize: 22, fontWeight: 700, color: T.ink, marginBottom: 2 }}>
+                  {w.temp}°C
+                </div>
+                <div style={{ fontSize: 11.5, color: T.inkSoft, ...fb, marginBottom: 6 }}>{w.label}</div>
+                <div className="space-y-1" style={{ fontSize: 11, color: T.inkFaint, ...fb }}>
+                  <div className="flex justify-between">
+                    <span>Precip</span>
+                    <span style={{ fontWeight: 700, color: rainAlert ? T.blue : T.inkSoft }}>{w.precip} mm</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Humidity</span>
+                    <span style={{ fontWeight: 700, color: T.inkSoft }}>{w.humidity}%</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Wind</span>
+                    <span style={{ fontWeight: 700, color: T.inkSoft }}>{w.wind} km/h</span>
+                  </div>
+                </div>
+                {pill && (
+                  <div style={{ marginTop: 8 }}>
+                    <span style={{ fontSize: 10, fontWeight: 800, padding: "2px 7px", borderRadius: 999, background: pill.bg, color: pill.c, ...fb }}>{pill.label}</span>
+                  </div>
+                )}
+                <div style={{ fontSize: 10, color: T.inkFaint, ...fb, marginTop: 5 }}>{w.corridor}</div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function DashboardPage({ setPage }) {
   const [alerts, setAlerts] = useState([]);
   const [stats, setStats] = useState({
@@ -624,6 +798,8 @@ function DashboardPage({ setPage }) {
     };
   }, []);
 
+  const { weather, lastFetched, refetch } = useWeatherConditions();
+
   return (
     <div className="p-4 md:p-7 space-y-6">
       <SecHead eyebrow="Situation Overview" title="What's happening with NER logistics right now" subtitle="Live snapshot across 11 districts, monitored corridors and active field reports." />
@@ -635,6 +811,10 @@ function DashboardPage({ setPage }) {
         <KPI icon={Truck} label="In Transit" value={stats.transit.toString()} delta="" deltaGood accent={T.indigo} accentSoft={T.indigoSoft} />
         <KPI icon={Mountain} label="High-Risk Corridors" value={stats.highRisk.toString()} delta="" accent={T.violet} accentSoft={T.violetSoft} />
       </div>
+
+      {/* Live weather conditions row */}
+      <LiveConditionsCard weather={weather} lastFetched={lastFetched} onRefetch={refetch} />
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div className="lg:col-span-2">
           <Card pad={16}>
@@ -1166,9 +1346,304 @@ function RoutePlannerPage() {
   );
 }
 
+/* ── vehicle status colours consistent with existing StatusBadge patterns ── */
+const VEH_STATUS_STYLE = {
+  "On Route":  { bg: T.blueSoft,   color: T.blue },
+  "In Transit":{ bg: T.blueSoft,   color: T.blue },
+  "Delayed":   { bg: T.redSoft,    color: T.red  },
+  "At Risk":   { bg: T.amberSoft,  color: T.amber },
+  "Delivered": { bg: T.greenSoft,  color: T.green },
+};
+const ROUTE_RISK_STYLE = {
+  HIGH:   { bg: T.redSoft,   color: T.red,   label: "HIGH RISK" },
+  MEDIUM: { bg: T.amberSoft, color: T.amber,  label: "MEDIUM RISK" },
+  LOW:    { bg: T.greenSoft, color: T.green,  label: "LOW RISK" },
+};
+
+function VehicleDetailPanel({ vehicle, onViewRoute }) {
+  const rrs = ROUTE_RISK_STYLE[vehicle.routeRisk] || ROUTE_RISK_STYLE.LOW;
+  const pColor = vehicle.priority === "HIGH" ? T.red : vehicle.priority === "MEDIUM" ? T.amber : T.inkSoft;
+  const pBg   = vehicle.priority === "HIGH" ? T.redSoft : vehicle.priority === "MEDIUM" ? T.amberSoft : T.graySoft;
+  return (
+    <div className="space-y-3">
+      {/* ── Journey header ── */}
+      <Card style={{ borderLeft: `3px solid ${T.indigo}` }}>
+        <div className="flex items-center justify-between mb-2">
+          <span style={{ ...fm, fontWeight: 700, fontSize: 14, color: T.ink }}>{vehicle.id}</span>
+          {(() => { const s = VEH_STATUS_STYLE[vehicle.status] || VEH_STATUS_STYLE["In Transit"]; return (
+            <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: s.bg, color: s.color, ...fb }}>{vehicle.status}</span>
+          ); })()}
+        </div>
+        <div style={{ fontSize: 13, fontWeight: 700, color: T.ink, ...fd, marginBottom: 6 }}>
+          {vehicle.origin} <ArrowRight size={13} className="inline mx-1" color={T.inkSoft} /> {vehicle.destination}
+        </div>
+        <div className="grid grid-cols-2 gap-3" style={{ fontSize: 12, ...fb, marginTop: 8 }}>
+          <div>
+            <div style={{ color: T.inkFaint, fontSize: 11 }}>Cargo</div>
+            <div style={{ fontWeight: 700, color: T.ink, marginTop: 1 }}>{vehicle.cargo}</div>
+          </div>
+          <div>
+            <div style={{ color: T.inkFaint, fontSize: 11 }}>Current Location</div>
+            <div style={{ fontWeight: 700, color: T.ink, marginTop: 1 }}>{vehicle.currentLocation}</div>
+          </div>
+          <div>
+            <div style={{ color: T.inkFaint, fontSize: 11 }}>Current ETA</div>
+            <div style={{ fontWeight: 700, color: T.ink, marginTop: 1 }}>{vehicle.eta}</div>
+          </div>
+          <div>
+            <div style={{ color: T.inkFaint, fontSize: 11 }}>Speed</div>
+            <div style={{ fontWeight: 700, color: T.ink, marginTop: 1 }}>{vehicle.speed} km/h</div>
+          </div>
+        </div>
+      </Card>
+
+      {/* ── Route risk ── */}
+      <Card style={{ background: rrs.bg, border: `1px solid ${rrs.color}33` }}>
+        <div className="flex items-center gap-2 mb-2">
+          <AlertTriangle size={15} color={rrs.color} />
+          <span style={{ ...fm, fontSize: 11, fontWeight: 700, color: rrs.color, letterSpacing: "0.06em" }}>{rrs.label}</span>
+        </div>
+        <div style={{ fontSize: 12.5, color: T.ink, ...fb, lineHeight: 1.5 }}>{vehicle.riskReason || "No hazards detected on this route."}</div>
+      </Card>
+
+      {/* ── Alternate route recommendation ── */}
+      {vehicle.alternateRoute && (
+        <Card style={{ border: `1.5px solid ${T.spruce}`, position: "relative" }}>
+          <span style={{ position: "absolute", top: -10, left: 14, background: T.spruce, color: "#fff", fontSize: 10, fontWeight: 700, padding: "2px 9px", borderRadius: 999, ...fb }}>RECOMMENDED</span>
+          <div className="flex items-start gap-2 mt-1">
+            <Zap size={15} color={T.spruce} style={{ flexShrink: 0, marginTop: 2 }} />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 13, color: T.spruce, ...fb }}>{vehicle.alternateRoute}</div>
+              <div style={{ fontSize: 12, color: T.inkSoft, ...fb, marginTop: 2 }}>Additional delay: <strong style={{ color: T.amber }}>{vehicle.alternateDelay}</strong></div>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 mt-3" style={{ fontSize: 12, ...fb }}>
+            <div style={{ background: T.bgAlt, borderRadius: 8, padding: "8px 10px" }}>
+              <div style={{ color: T.inkFaint, fontSize: 11 }}>Current ETA</div>
+              <div style={{ fontWeight: 700, color: T.ink, marginTop: 1 }}>{vehicle.eta}</div>
+            </div>
+            <div style={{ background: T.amberSoft, borderRadius: 8, padding: "8px 10px" }}>
+              <div style={{ color: T.amber, fontSize: 11, fontWeight: 600 }}>Via Alternate</div>
+              <div style={{ fontWeight: 700, color: T.amber, marginTop: 1 }}>{vehicle.alternateDelay} extra</div>
+            </div>
+          </div>
+          <button
+            style={{ marginTop: 12, width: "100%", padding: "9px", background: T.spruce, color: "#fff", borderRadius: 9, fontWeight: 700, fontSize: 12.5, ...fb, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}
+            onClick={onViewRoute}
+          >
+            <RouteIcon size={14} /> VIEW ROUTE
+          </button>
+        </Card>
+      )}
+
+      {/* ── Delivery priority ── */}
+      {vehicle.priorityNote && (
+        <Card pad={14} style={{ border: `1px solid ${pColor}33` }}>
+          <div className="flex items-center gap-2">
+            <Package size={14} color={pColor} />
+            <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: pBg, color: pColor, ...fb }}>{vehicle.priority} PRIORITY</span>
+          </div>
+          <div style={{ fontSize: 12, color: T.inkSoft, ...fb, marginTop: 6 }}>{vehicle.priorityNote}</div>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/* ── Mock GPS coordinates keyed by city name (subset of CITIES) ── */
+const CITY_COORDS = {
+  Bomdila:   { lat: 27.2645, lng: 92.4158 },
+  Tawang:    { lat: 27.586,  lng: 91.869  },
+  Guwahati:  { lat: 26.1158, lng: 91.7086 },
+  Tezpur:    { lat: 26.6338, lng: 92.8009 },
+  Kohima:    { lat: 25.6586, lng: 94.1053 },
+  Imphal:    { lat: 24.817,  lng: 93.9368 },
+  Haflong:   { lat: 25.1664, lng: 93.0162 },
+  Byrnihat:  { lat: 26.0978, lng: 91.9303 },
+  Shillong:  { lat: 25.5788, lng: 91.8933 },
+  Aizawl:    { lat: 23.7307, lng: 92.7173 },
+};
+
+/* ── Risk-zone mock: 18 km ahead of Bomdila along NH-13 toward Tawang ── */
+const NH13_RISK_ZONE = { lat: 27.3514, lng: 92.3301, label: "HIGH RISK: Landslide zone 18 km ahead" };
+
+function VehicleRouteScreen({ vehicle, onBack }) {
+  const [routeGeom, setRouteGeom] = useState(null);
+  const [routeLoading, setRouteLoading] = useState(true);
+  const [navStarted, setNavStarted] = useState(false);
+
+  const fromCoord = CITY_COORDS[vehicle.currentLocation];
+  const toCoord   = CITY_COORDS[vehicle.destination];
+
+  useEffect(() => {
+    if (!fromCoord || !toCoord) { setRouteLoading(false); return; }
+    setRouteLoading(true);
+    // Reuse the same OSRM call already used in RoutePlannerPage
+    fetch(
+      `https://router.project-osrm.org/route/v1/driving/${fromCoord.lng},${fromCoord.lat};${toCoord.lng},${toCoord.lat}?geometries=geojson&overview=full`
+    )
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.code === 'Ok' && data.routes && data.routes[0]) {
+          setRouteGeom(data.routes[0].geometry); // GeoJSON LineString
+        }
+      })
+      .catch(() => {})
+      .finally(() => setRouteLoading(false));
+  }, [vehicle.currentLocation, vehicle.destination]);
+
+  const rrs = ROUTE_RISK_STYLE[vehicle.routeRisk] || ROUTE_RISK_STYLE.LOW;
+
+  // ETA via alternate: parse "4h 20m" → add 42 min
+  const etaViaAlt = (() => {
+    const m = vehicle.eta.match(/(\d+)h\s*(\d+)m/);
+    if (!m) return vehicle.eta;
+    const total = parseInt(m[1]) * 60 + parseInt(m[2]) + 42;
+    return `${Math.floor(total / 60)}h ${total % 60}m`;
+  })();
+
+  return (
+    <div className="p-4 md:p-7 space-y-5">
+      {/* ── Back header ── */}
+      <div className="flex items-center gap-3">
+        <button
+          onClick={onBack}
+          style={{ display: "flex", alignItems: "center", gap: 6, color: T.spruce, fontWeight: 700, fontSize: 13, ...fb, background: T.spruceSoft, border: `1px solid ${T.spruce}33`, borderRadius: 8, padding: "7px 12px" }}
+        >
+          <ChevronLeft size={15} /> Back
+        </button>
+        <div>
+          <div style={{ ...fm, fontSize: 11, color: T.spruce, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase" }}>Route Details</div>
+          <div style={{ ...fd, fontWeight: 700, fontSize: 17, color: T.ink }}>{vehicle.id} — {vehicle.origin} → {vehicle.destination}</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        {/* ── Map col (2/3 width) ── */}
+        <div className="lg:col-span-2 space-y-3">
+          <Card pad={14}>
+            {routeLoading && (
+              <div style={{ ...fb, fontSize: 12.5, color: T.inkSoft, marginBottom: 8 }}>
+                Loading route from OSRM…
+              </div>
+            )}
+            <NERMap
+              height={400}
+              plannedRoute={routeGeom}
+              vehicleMarker={fromCoord ? { ...fromCoord, label: `${vehicle.id} — ${vehicle.currentLocation}` } : null}
+              riskMarker={vehicle.routeRisk === 'HIGH' ? NH13_RISK_ZONE : null}
+            />
+            {/* Map legend */}
+            <div className="flex flex-wrap gap-4 mt-3" style={{ fontSize: 11.5, ...fb, color: T.inkSoft }}>
+              <span className="flex items-center gap-1.5"><span style={{ width: 10, height: 10, borderRadius: 999, background: T.blue, display: 'inline-block' }} />Current location</span>
+              <span className="flex items-center gap-1.5"><span style={{ width: 10, height: 10, borderRadius: 999, background: '#3182ce', display: 'inline-block' }} />Main route</span>
+              <span className="flex items-center gap-1.5"><span style={{ width: 10, height: 10, borderRadius: 999, background: T.red, display: 'inline-block' }} />High-risk zone</span>
+            </div>
+          </Card>
+
+          {/* START NAVIGATION */}
+          {!navStarted ? (
+            <button
+              onClick={() => setNavStarted(true)}
+              style={{ width: "100%", padding: "13px", background: T.spruceDeep, color: "#fff", borderRadius: 10, fontWeight: 700, fontSize: 14, ...fb, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}
+            >
+              <Navigation size={17} /> START NAVIGATION
+            </button>
+          ) : (
+            <div style={{ background: T.greenSoft, border: `1px solid ${T.green}44`, borderRadius: 10, padding: "13px 16px", display: 'flex', alignItems: 'center', gap: 10, ...fb, fontSize: 13.5, fontWeight: 700, color: T.green }}>
+              <CheckCircle2 size={18} /> Navigation started — following {vehicle.alternateRoute || 'recommended route'}
+            </div>
+          )}
+        </div>
+
+        {/* ── Info panels col (1/3 width) ── */}
+        <div className="space-y-3">
+          {/* Journey summary */}
+          <Card style={{ borderLeft: `3px solid ${T.indigo}` }}>
+            <div className="flex items-center justify-between mb-2">
+              <span style={{ ...fm, fontWeight: 700, fontSize: 13, color: T.ink }}>{vehicle.id}</span>
+              {(() => { const s = VEH_STATUS_STYLE[vehicle.status] || VEH_STATUS_STYLE["In Transit"]; return (
+                <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: s.bg, color: s.color, ...fb }}>{vehicle.status}</span>
+              ); })()}
+            </div>
+            <div className="grid grid-cols-1 gap-2 mt-2" style={{ fontSize: 12, ...fb }}>
+              {[['Cargo', vehicle.cargo], ['Current Location', vehicle.currentLocation], ['Destination', vehicle.destination], ['Current ETA', vehicle.eta]].map(([k, v]) => (
+                <div key={k} className="flex justify-between" style={{ borderBottom: `1px solid ${T.line}`, paddingBottom: 5 }}>
+                  <span style={{ color: T.inkFaint }}>{k}</span>
+                  <span style={{ fontWeight: 700, color: T.ink }}>{v}</span>
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          {/* Route risk */}
+          <Card style={{ background: rrs.bg, border: `1px solid ${rrs.color}33` }}>
+            <div className="flex items-center gap-2 mb-2">
+              <AlertTriangle size={15} color={rrs.color} />
+              <span style={{ ...fm, fontSize: 11, fontWeight: 700, color: rrs.color, letterSpacing: "0.06em" }}>{rrs.label} AHEAD</span>
+            </div>
+            <div style={{ fontSize: 12.5, color: T.ink, ...fb, lineHeight: 1.5 }}>{vehicle.riskReason}</div>
+            {vehicle.routeRisk === 'HIGH' && (
+              <div style={{ marginTop: 6, fontSize: 11.5, fontWeight: 700, color: rrs.color, ...fb }}>18 km ahead</div>
+            )}
+          </Card>
+
+          {/* Recommended alternate */}
+          {vehicle.alternateRoute && (
+            <Card style={{ border: `1.5px solid ${T.spruce}`, position: "relative" }}>
+              <span style={{ position: "absolute", top: -10, left: 14, background: T.spruce, color: "#fff", fontSize: 10, fontWeight: 700, padding: "2px 9px", borderRadius: 999, ...fb }}>RECOMMENDED</span>
+              <div className="flex items-start gap-2 mt-1">
+                <Zap size={15} color={T.spruce} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div style={{ fontWeight: 700, fontSize: 13, color: T.spruce, ...fb }}>{vehicle.alternateRoute}</div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 mt-3" style={{ fontSize: 12, ...fb }}>
+                {[['Additional delay', vehicle.alternateDelay], ['Current ETA', vehicle.eta], ['ETA via Alternate', etaViaAlt]].map(([k, v]) => (
+                  <div key={k} className="flex justify-between" style={{ borderBottom: `1px solid ${T.line}`, paddingBottom: 5 }}>
+                    <span style={{ color: T.inkFaint }}>{k}</span>
+                    <span style={{ fontWeight: 700, color: k === 'Additional delay' ? T.amber : T.ink }}>{v}</span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {/* Priority */}
+          {vehicle.priorityNote && (() => {
+            const pColor = vehicle.priority === "HIGH" ? T.red : vehicle.priority === "MEDIUM" ? T.amber : T.inkSoft;
+            const pBg    = vehicle.priority === "HIGH" ? T.redSoft : vehicle.priority === "MEDIUM" ? T.amberSoft : T.graySoft;
+            return (
+              <Card pad={14} style={{ border: `1px solid ${pColor}33` }}>
+                <div className="flex items-center gap-2">
+                  <Package size={14} color={pColor} />
+                  <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: pBg, color: pColor, ...fb }}>{vehicle.priority} PRIORITY</span>
+                </div>
+                <div style={{ fontSize: 12, color: T.inkSoft, ...fb, marginTop: 6 }}>{vehicle.priorityNote}</div>
+              </Card>
+            );
+          })()}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function TrackingPage() {
   const [sel, setSel] = useState(VEHICLES[0].id);
-  const stats = { total: VEHICLES.length, moving: VEHICLES.filter((x) => x.status === "In Transit").length, delayed: VEHICLES.filter((x) => x.status === "Delayed").length, atRisk: VEHICLES.filter((x) => x.risk === "high").length, delivered: VEHICLES.filter((x) => x.status === "Delivered").length };
+  const [showRoute, setShowRoute] = useState(false);
+  const selVehicle = VEHICLES.find((v) => v.id === sel) || VEHICLES[0];
+  const stats = {
+    total: VEHICLES.length,
+    moving: VEHICLES.filter((x) => x.status === "In Transit" || x.status === "On Route").length,
+    delayed: VEHICLES.filter((x) => x.status === "Delayed").length,
+    atRisk: VEHICLES.filter((x) => x.risk === "high").length,
+    delivered: VEHICLES.filter((x) => x.status === "Delivered").length,
+  };
+
+  // Route screen
+  if (showRoute) {
+    return <VehicleRouteScreen vehicle={selVehicle} onBack={() => setShowRoute(false)} />;
+  }
+
   return (
     <div className="p-4 md:p-7 space-y-5">
       <SecHead eyebrow="Live Fleet" title="Vehicle Tracking" subtitle="Real-time position, cargo and risk exposure for every active shipment." />
@@ -1180,31 +1655,43 @@ function TrackingPage() {
         <KPI icon={PackageCheck} label="Delivered" value={stats.delivered} accent={T.spruce} accentSoft={T.spruceSoft} />
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <Card pad={14} className="lg:col-span-2"><NERMap height={420} showVehicles /></Card>
-        <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
-          {VEHICLES.map((x) => (
-            <Card key={x.id} pad={14} style={{ border: sel === x.id ? `1.5px solid ${T.indigo}` : `1px solid ${T.line}`, cursor: "pointer" }}>
-              <button onClick={() => setSel(x.id)} className="w-full text-left">
-                <div className="flex items-center justify-between">
-                  <span style={{ ...fm, fontWeight: 700, fontSize: 13, color: T.ink }}>{x.id}</span>
-                  <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: x.status === "Delivered" ? T.greenSoft : x.status === "Delayed" ? T.redSoft : T.blueSoft, color: x.status === "Delivered" ? T.green : x.status === "Delayed" ? T.red : T.blue, ...fb }}>{x.status}</span>
-                </div>
-                <div style={{ fontSize: 12, color: T.inkSoft, marginTop: 4, ...fb }}>{x.cargo} - {x.origin} to {x.destination}</div>
-                <div className="flex items-center gap-4 mt-2" style={{ fontSize: 11, color: T.inkFaint, ...fb }}>
-                  <span className="flex items-center gap-1"><Gauge size={12} />{x.speed} km/h</span>
-                  <span className="flex items-center gap-1"><Fuel size={12} />{x.fuel}%</span>
-                  <span className="flex items-center gap-1"><Clock size={12} />{x.eta}</span>
-                </div>
-              </button>
-            </Card>
-          ))}
+        {/* ── Map + vehicle list ── */}
+        <div className="lg:col-span-2 space-y-4">
+          <Card pad={14}><NERMap height={360} showVehicles /></Card>
+          {/* Vehicle list */}
+          <div className="space-y-2">
+            {VEHICLES.map((x) => {
+              const ss = VEH_STATUS_STYLE[x.status] || VEH_STATUS_STYLE["In Transit"];
+              return (
+                <Card key={x.id} pad={14} style={{ border: sel === x.id ? `1.5px solid ${T.indigo}` : `1px solid ${T.line}`, cursor: "pointer" }}>
+                  <button onClick={() => setSel(x.id)} className="w-full text-left">
+                    <div className="flex items-center justify-between">
+                      <span style={{ ...fm, fontWeight: 700, fontSize: 13, color: T.ink }}>{x.id}</span>
+                      <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: ss.bg, color: ss.color, ...fb }}>{x.status}</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: T.inkSoft, marginTop: 4, ...fb }}>{x.cargo} — {x.origin} → {x.destination}</div>
+                    <div className="flex items-center gap-4 mt-2" style={{ fontSize: 11, color: T.inkFaint, ...fb }}>
+                      <span className="flex items-center gap-1"><Gauge size={12} />{x.speed} km/h</span>
+                      <span className="flex items-center gap-1"><Fuel size={12} />{x.fuel}%</span>
+                      <span className="flex items-center gap-1"><Clock size={12} />ETA {x.eta}</span>
+                    </div>
+                  </button>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+        {/* ── Vehicle detail panel ── */}
+        <div>
+          <div style={{ ...fm, fontSize: 11, letterSpacing: "0.08em", color: T.spruce, fontWeight: 700, textTransform: "uppercase", marginBottom: 10 }}>Vehicle Details</div>
+          <VehicleDetailPanel vehicle={selVehicle} onViewRoute={() => setShowRoute(true)} />
         </div>
       </div>
     </div>
   );
 }
 
-function IncidentReportingPage({ onSubmit }) {
+function IncidentReportingPage({ onSubmit, online, queueReport }) {
   const [step, setStep] = useState(1), [type, setType] = useState(null), [severity, setSeverity] = useState("Medium"), [desc, setDesc] = useState(""), [photoFile, setPhotoFile] = useState(null), [photoPreview, setPhotoPreview] = useState(null);
   const [segments, setSegments] = useState([]);
   const [segmentId, setSegmentId] = useState("");
@@ -1241,32 +1728,39 @@ function IncidentReportingPage({ onSubmit }) {
       safeHazardType = 'Flood';
     }
 
+    const payload = {
+      hazard_type: safeHazardType,
+      note: safeNote,
+      segment_id: segmentId,
+      // Mock a lat/lng for now since we don't have browser geolocation here
+      lat: 27.2624,
+      lng: 92.4235,
+      photo_url: photoFile ? photoFile.name : null
+    };
+
+    if (!online) {
+      queueReport(payload);
+      setSubmitting(false);
+      onSubmit(true);
+      reset();
+      return;
+    }
+
     // Attempt to write to Supabase
     try {
-      const { error } = await supabaseAdmin.from('reports').insert({
-        hazard_type: safeHazardType,
-        note: safeNote,
-        segment_id: segmentId,
-        // Mock a lat/lng for now since we don't have browser geolocation here
-        lat: 27.2624,
-        lng: 92.4235,
-        photo_url: photoFile ? photoFile.name : null
-      });
-      if (error) {
-        console.error("Insert error:", error);
-        alert("Failed to submit report: " + error.message);
-        setSubmitting(false);
-        return;
-      }
+      const { error } = await supabaseAdmin.from('reports').insert(payload);
+      if (error) throw error;
     } catch (e) {
-      console.error(e);
-      alert("Failed to connect to database");
+      console.error("Insert error, falling back to offline queue:", e);
+      queueReport(payload);
       setSubmitting(false);
+      onSubmit(true);
+      reset();
       return;
     }
     
     setSubmitting(false);
-    onSubmit();
+    onSubmit(false);
     reset();
   };
 
@@ -1686,64 +2180,537 @@ function AnalyticsPage() {
   );
 }
 
-function CalendarPage() {
-  const [view, setView] = useState("predicted");
-  const bc = { low: T.greenSoft, medium: T.amberSoft, high: T.redSoft }, bd = { low: T.green, medium: T.amber, high: T.red };
+/* ── NER seasonal disruption mock data (replace with ML backend later) ── */
+const NER_DISRUPTION_EVENTS = [
+  // Historical Events (Dates strictly in the past)
+  { id: "h1", startDate: "2025-08-10", endDate: "2025-08-14", corridor: "NH-13", region: "Arunachal Pradesh", riskLevel: "high", disruptionType: "Multiple disruption incidents", reason: "Severe monsoon damage", expectedImpact: "Historical 5-day route closure", recommendation: "Historical record: Review supply chain resilience.", essentialCorridor: false },
+  { id: "h2", startDate: "2025-09-02", endDate: "2025-09-04", corridor: "NH-315", region: "Mizoram", riskLevel: "medium", disruptionType: "Heavy rainfall-related disruptions", reason: "Waterlogging on lower sections", expectedImpact: "Traffic slowed significantly", recommendation: "Historical record.", essentialCorridor: false },
+  { id: "h3", startDate: "2026-07-23", endDate: "2026-07-25", corridor: "NH-315", region: "Sairang, Mizoram", riskLevel: "high", disruptionType: "Landslide", reason: "Heavy rainfall + landslide-prone terrain", expectedImpact: "Route was closed for 2 days", recommendation: "Historical record.", essentialCorridor: false },
+  { id: "h4", startDate: "2026-08-15", endDate: "2026-08-16", corridor: "NH-2", region: "Kohima–Imphal", riskLevel: "medium", disruptionType: "Bridge repair", reason: "Emergency post-flood maintenance", expectedImpact: "Single-lane traffic, 3h delays", recommendation: "Historical record.", essentialCorridor: false },
+  { id: "h5", startDate: "2026-08-20", endDate: "2026-08-22", corridor: "NH-27", region: "Assam–Meghalaya Border", riskLevel: "high", disruptionType: "Flash floods", reason: "Unexpected severe localized downpour", expectedImpact: "Route impassable for 48 hours", recommendation: "Historical record.", essentialCorridor: false },
+  
+  // Future Predicted Events (Dates >= current system time)
+  { 
+    id: "p0", startDate: "2026-08-30", endDate: "2026-08-31", corridor: "NH-44", region: "Silchar–Agartala", riskLevel: "high", disruptionType: "River overflow", reason: "Rising river levels near Barak valley", expectedImpact: "Possible complete submersion of low-lying sections", recommendation: "Pre-position essential relief supplies at Silchar forward depot.", essentialCorridor: true, confidence: "88%", 
+    riskFactors: [{ name: "Upstream rainfall", level: "High" }, { name: "River basin saturation", level: "High" }] 
+  },
+  { 
+    id: "p1", startDate: "2026-09-03", endDate: "2026-09-05", corridor: "NH-13", region: "Arunachal Pradesh", riskLevel: "high", disruptionType: "Landslide / road blockage", reason: "Heavy rainfall forecast", expectedImpact: "Possible route disruption and travel delays", recommendation: "Pre-position essential medicines before 3 September.", essentialCorridor: true, confidence: "78%", 
+    riskFactors: [{ name: "Heavy rainfall", level: "High" }, { name: "Terrain susceptibility", level: "High" }, { name: "Historical incidents", level: "High" }, { name: "Current incidents", level: "Medium" }] 
+  },
+  { 
+    id: "p2", startDate: "2026-09-08", endDate: "2026-09-09", corridor: "NH-315", region: "Mizoram", riskLevel: "medium", disruptionType: "Heavy rainfall risk", reason: "Monsoon continuation", expectedImpact: "Minor delays (2-4h)", recommendation: "Consider dispatching essential supplies earlier.", essentialCorridor: false, confidence: "65%", 
+    riskFactors: [{ name: "Heavy rainfall forecast", level: "High" }, { name: "Soil saturation", level: "Medium" }] 
+  },
+  { 
+    id: "p3", startDate: "2026-09-15", endDate: "2026-09-17", corridor: "NH-2", region: "Dimapur–Kohima", riskLevel: "high", disruptionType: "Mudslides", reason: "Late monsoon heavy showers", expectedImpact: "Significant blockage risk", recommendation: "Pre-position fuel and critical medical supplies at Kohima depot.", essentialCorridor: true, confidence: "85%", 
+    riskFactors: [{ name: "Soil saturation", level: "High" }, { name: "Precipitation forecast", level: "High" }, { name: "Vegetation cover loss", level: "Medium" }] 
+  },
+  { 
+    id: "p4", startDate: "2026-09-24", endDate: "2026-09-24", corridor: "NH-6", region: "Meghalaya (Jaintia Hills)", riskLevel: "low", disruptionType: "Fog / poor visibility", reason: "Dense early morning fog", expectedImpact: "Slowed convoy speeds", recommendation: "Adjust dispatch timings to midday.", essentialCorridor: false, confidence: "90%", 
+    riskFactors: [{ name: "Humidity", level: "High" }, { name: "Temperature variance", level: "Medium" }] 
+  },
+  { 
+    id: "p5", startDate: "2026-10-20", endDate: "2026-10-21", corridor: "NH-13", region: "Bomdila–Tawang", riskLevel: "high", disruptionType: "Early snowfall", reason: "High-altitude early snowfall forecast", expectedImpact: "Restricted heavy vehicle movement", recommendation: "Front-load essential goods for Tawang before 20 October.", essentialCorridor: true, confidence: "82%", 
+    riskFactors: [{ name: "Temperature drop", level: "High" }, { name: "Precipitation forecast", level: "High" }] 
+  },
+  { 
+    id: "p6", startDate: "2026-11-05", endDate: "2026-11-08", corridor: "NH-27", region: "Siliguri Corridor approach", riskLevel: "medium", disruptionType: "Civil unrest / protests", reason: "Predicted local bandh based on historical seasonal trends", expectedImpact: "Complete halt of civilian traffic", recommendation: "Coordinate with state police for secure convoy escort.", essentialCorridor: true, confidence: "60%", 
+    riskFactors: [{ name: "Local sentiment analysis", level: "Medium" }, { name: "Historical pattern matching", level: "High" }] 
+  }
+];
+
+const MONTH_NAMES = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const DAY_NAMES = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+
+function CalendarPage({ setPage, setStockpileEvent, setImpactEvent }) {
+  const today = new Date();
+  const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  
+  const [year,  setYear]  = useState(today.getFullYear());
+  const [month, setMonth] = useState(today.getMonth()); // 0-indexed
+  const [view,  setView]  = useState("predicted");
+  const [selEvent, setSelEvent] = useState(null); 
+  const [stockpileModal, setStockpileModal] = useState(null);
+
+  const [events, setEvents] = useState(NER_DISRUPTION_EVENTS);
+  const [fetchError, setFetchError] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let isMounted = true;
+    async function loadDisruptions() {
+      setLoading(true);
+      const { data, error } = await supabase.from('disruptions').select('*');
+      if (isMounted) {
+        if (error) {
+          console.error("Error fetching disruptions:", error.message);
+          setFetchError(true);
+        } else if (data && data.length > 0) {
+          setFetchError(false);
+          setEvents(data.map(d => ({
+            ...d,
+            riskFactors: typeof d.riskFactors === 'string' ? JSON.parse(d.riskFactors) : d.riskFactors,
+            essentialCorridor: Boolean(d.essentialCorridor)
+          })));
+        }
+        setLoading(false);
+      }
+    }
+    loadDisruptions();
+
+    const channel = supabase
+      .channel('disruptions_changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'disruptions' }, () => loadDisruptions())
+      .subscribe();
+
+    return () => {
+      isMounted = false;
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  /* ── Month navigation ── */
+  const prevMonth = () => { if (month === 0) { setMonth(11); setYear(y => y - 1); } else { setMonth(m => m - 1); } };
+  const nextMonth = () => { if (month === 11) { setMonth(0); setYear(y => y + 1); } else { setMonth(m => m + 1); } };
+
+  /* ── Build calendar grid ── */
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const firstDow    = new Date(year, month, 1).getDay(); // 0=Sun
+  const blanks      = firstDow; // leading blank cells
+  const totalCells  = Math.ceil((blanks + daysInMonth) / 7) * 7;
+
+  /* ── Map events based on mode (Predicted vs Historical) ── */
+  const modeEvents = events.filter(e => {
+    // Only compare based on midnight to strictly separate past vs future
+    const eventEnd = new Date(e.endDate);
+    const endMidnight = new Date(eventEnd.getFullYear(), eventEnd.getMonth(), eventEnd.getDate());
+    
+    if (view === "predicted") {
+      return endMidnight >= todayMidnight; // Ongoing or in the future
+    } else {
+      return endMidnight < todayMidnight;  // Strictly in the past
+    }
+  });
+
+  /* ── Events falling in the currently viewed month ── */
+  const eventsThisMonth = modeEvents.filter(e => {
+    const s = new Date(e.startDate), en = new Date(e.endDate);
+    const mStart = new Date(year, month, 1), mEnd = new Date(year, month + 1, 0);
+    return s <= mEnd && en >= mStart;
+  });
+
+  /* ── Find highest risk for a given day number ── */
+  function riskForDay(day) {
+    const d = new Date(year, month, day);
+    let best = null;
+    for (const e of eventsThisMonth) {
+      const s = new Date(e.startDate), en = new Date(e.endDate);
+      if (d >= s && d <= en) {
+        if (e.riskLevel === "high")   return "high";
+        if (e.riskLevel === "medium" && best !== "high") best = "medium";
+        if (e.riskLevel === "low"    && !best)            best = "low";
+      }
+    }
+    return best;
+  }
+
+  /* ── Events for a specific day ── */
+  function eventsForDay(day) {
+    const d = new Date(year, month, day);
+    return eventsThisMonth.filter(e => {
+      const s = new Date(e.startDate), en = new Date(e.endDate);
+      return d >= s && d <= en;
+    });
+  }
+
+  const bc = { low: T.greenSoft, medium: T.amberSoft, high: T.redSoft };
+  const bd = { low: T.green,     medium: T.amber,     high: T.red     };
+
   return (
     <div className="p-4 md:p-7 space-y-5">
-      <SecHead eyebrow="Seasonal Intelligence" title="Disruption Calendar" subtitle="Predicting seasonal closures using historical and forecast data."
-        right={<div className="flex gap-2"><Pill active={view === "predicted"} onClick={() => setView("predicted")}>Predicted</Pill><Pill active={view === "historical"} onClick={() => setView("historical")}>Historical</Pill></div>}
+      <SecHead
+        eyebrow="Decision Support"
+        title="Disruption Calendar"
+        subtitle="Forecast and analyze disruption windows for proactive logistics planning."
+        right={
+          <div className="flex gap-2">
+            <Pill active={view === "predicted"} onClick={() => setView("predicted")}>Predicted</Pill>
+            <Pill active={view === "historical"} onClick={() => setView("historical")}>Historical</Pill>
+          </div>
+        }
       />
+
+      {fetchError && (
+        <div style={{ background: T.redSoft, border: `1px solid ${T.red}22`, borderRadius: 10, padding: "10px 14px", fontSize: 12, color: T.red, ...fb, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+          Unable to fetch latest disruption data. Displaying cached local data.
+        </div>
+      )}
+
       <Card>
-        <div className="grid grid-cols-7 gap-2 mb-2" style={{ fontSize: 11, fontWeight: 700, color: T.inkFaint, ...fb }}>
-          {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <div key={d} className="text-center">{d}</div>)}
+        {/* ── Month header with navigation ── */}
+        <div className="flex items-center justify-between mb-4">
+          <button
+            onClick={prevMonth}
+            style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '6px 12px', borderRadius: 8, border: `1px solid ${T.line}`, fontSize: 13, fontWeight: 700, color: T.inkSoft, ...fb, background: T.surface }}
+          >
+            <ChevronLeft size={15} /> Prev
+          </button>
+          <div style={{ ...fd, fontWeight: 700, fontSize: 16, color: T.ink }}>
+            {MONTH_NAMES[month]} {year}
+          </div>
+          <button
+            onClick={nextMonth}
+            style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '6px 12px', borderRadius: 8, border: `1px solid ${T.line}`, fontSize: 13, fontWeight: 700, color: T.inkSoft, ...fb, background: T.surface }}
+          >
+            Next <ChevronRight size={15} />
+          </button>
         </div>
-        <div className="grid grid-cols-7 gap-2">
-          {CR.map((d) => (
-            <div key={d.day} style={{ background: bc[d.band], borderRadius: 10, height: 64, padding: 8, position: "relative" }}>
-              <span style={{ fontSize: 12, fontWeight: 700, color: T.ink, ...fb }}>{d.day}</span>
-              <span style={{ position: "absolute", bottom: 8, right: 8, width: 8, height: 8, borderRadius: 999, background: bd[d.band] }} />
-            </div>
-          ))}
+
+        {/* ── Day-of-week header ── */}
+        <div className="grid grid-cols-7 gap-1.5 mb-1" style={{ fontSize: 11, fontWeight: 700, color: T.inkFaint, ...fb }}>
+          {DAY_NAMES.map((d) => <div key={d} className="text-center py-1">{d}</div>)}
         </div>
-        <div className="flex items-center gap-4 mt-4" style={{ fontSize: 12, ...fb }}>
-          {[["Low", T.green], ["Medium", T.amber], ["High", T.red]].map(([l, c]) => (
-            <span key={l} className="flex items-center gap-1.5"><span style={{ width: 8, height: 8, borderRadius: 999, background: c, display: "inline-block" }} />{l}</span>
+
+        {/* ── Calendar grid ── */}
+        <div className="grid grid-cols-7 gap-1.5">
+          {Array.from({ length: totalCells }, (_, i) => {
+            const day = i - blanks + 1;
+            const valid = day >= 1 && day <= daysInMonth;
+            if (!valid) return <div key={i} />;
+            const risk = riskForDay(day);
+            const dayEvents = eventsForDay(day);
+            const isToday = year === today.getFullYear() && month === today.getMonth() && day === today.getDate();
+            return (
+              <button
+                key={i}
+                onClick={() => dayEvents.length > 0 ? setSelEvent(dayEvents[0]) : null}
+                style={{
+                  background: risk ? bc[risk] : T.bgAlt,
+                  border: isToday ? `2px solid ${T.spruce}` : `1px solid ${risk ? bd[risk] + '44' : T.line}`,
+                  borderRadius: 10,
+                  minHeight: 56,
+                  padding: '6px 4px',
+                  position: 'relative',
+                  cursor: dayEvents.length > 0 ? 'pointer' : 'default',
+                  textAlign: 'left',
+                  verticalAlign: 'top',
+                }}
+              >
+                <span style={{ fontSize: 12, fontWeight: isToday ? 800 : 700, color: risk ? bd[risk] : T.ink, ...fb, display: 'block', paddingLeft: 4 }}>{day}</span>
+                {risk && (
+                  <span style={{ position: 'absolute', bottom: 5, right: 5, width: 7, height: 7, borderRadius: 999, background: bd[risk] }} />
+                )}
+                {dayEvents.length > 0 && (
+                  <span style={{ position: 'absolute', top: 4, right: 4, fontSize: 9, fontWeight: 800, color: bd[risk], ...fm, lineHeight: 1 }}>!</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* ── Legend ── */}
+        <div className="flex flex-wrap items-center gap-4 mt-4" style={{ fontSize: 12, ...fb }}>
+          {[["High Risk", T.red], ["Medium Risk", T.amber], ["Low Risk", T.green]].map(([l, c]) => (
+            <span key={l} className="flex items-center gap-1.5">
+              <span style={{ width: 8, height: 8, borderRadius: 999, background: c, display: 'inline-block' }} />
+              {l}
+            </span>
           ))}
+          <span style={{ color: T.inkFaint, fontSize: 11 }}>· Tap a highlighted date to see details</span>
         </div>
       </Card>
+
+      {/* ── Compact Corridor summary for this month ── */}
+      {eventsThisMonth.length > 0 && (
+        <div className="mt-6 ml-2">
+          <div style={{ ...fm, fontSize: 11, letterSpacing: "0.08em", color: T.spruce, fontWeight: 700, textTransform: "uppercase", marginBottom: 12 }}>
+            {view === "predicted" ? "UPCOMING DISRUPTION WINDOWS" : "HISTORICAL DISRUPTION WINDOWS"}
+          </div>
+          <div className="space-y-4">
+            {eventsThisMonth.map(e => {
+              const emoji = { high: "🔴", medium: "🟠", low: "🟢" }[e.riskLevel];
+              const sd = new Date(e.startDate), ed = new Date(e.endDate);
+              const periodStr = sd.toDateString() === ed.toDateString()
+                ? `${sd.getDate()} ${MONTH_NAMES[sd.getMonth()].slice(0, 3)}`
+                : `${sd.getDate()}–${ed.getDate()} ${MONTH_NAMES[sd.getMonth()].slice(0, 3)}`;
+              return (
+                <div key={e.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                  <div style={{ fontSize: 14, marginTop: 1 }}>{emoji}</div>
+                  <div>
+                    <div style={{ ...fb, fontSize: 13, fontWeight: 700, color: T.ink, marginBottom: 2 }}>{periodStr}</div>
+                    <div style={{ ...fb, fontSize: 12.5, color: T.ink, marginBottom: 1 }}>{e.corridor} — {e.region}</div>
+                    <div style={{ ...fb, fontSize: 12.5, color: T.inkSoft }}>{e.riskLevel.charAt(0).toUpperCase() + e.riskLevel.slice(1)} {e.disruptionType.toLowerCase()}</div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {eventsThisMonth.length === 0 && (
+        <div style={{ ...fb, fontSize: 13, color: T.inkSoft, textAlign: 'center', padding: '24px 0' }}>
+          No {view === "predicted" ? "predicted" : "historical"} disruptions in {MONTH_NAMES[month]} {year}.
+        </div>
+      )}
+
+      {/* ── Event detail modal ── */}
+      <Modal
+        open={!!selEvent}
+        onClose={() => setSelEvent(null)}
+        title=""
+        width={480}
+      >
+        {selEvent && (() => {
+          const rrs = { high: { bg: T.redSoft, c: T.red, label: "HIGH" }, medium: { bg: T.amberSoft, c: T.amber, label: "MEDIUM" }, low: { bg: T.greenSoft, c: T.green, label: "LOW" } }[selEvent.riskLevel];
+          const sd = new Date(selEvent.startDate), ed = new Date(selEvent.endDate);
+          const periodStr = sd.toDateString() === ed.toDateString()
+            ? `${sd.getDate()} ${MONTH_NAMES[sd.getMonth()]} ${sd.getFullYear()}`
+            : `${sd.getDate()}–${ed.getDate()} ${MONTH_NAMES[sd.getMonth()]} ${sd.getFullYear()}`;
+          return (
+            <div className="space-y-4 pt-1">
+              {/* Header */}
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 800, padding: '3px 10px', borderRadius: 999, background: rrs.bg, color: rrs.c, ...fb, letterSpacing: '0.06em', display: 'inline-block', marginBottom: 8 }}>
+                  {rrs.label} RISK
+                </div>
+                <div style={{ ...fd, fontSize: 18, fontWeight: 700, color: T.ink }}>{selEvent.corridor} — {selEvent.region}</div>
+              </div>
+
+              {/* Details table */}
+              <div className="space-y-0" style={{ border: `1px solid ${T.line}`, borderRadius: 10, overflow: 'hidden' }}>
+                {[
+                  ['Expected disruption', selEvent.disruptionType],
+                  ['Risk',               rrs.label],
+                  ['Expected window',    periodStr],
+                ].map(([k, v], i, arr) => (
+                  <div key={k} className="flex" style={{ borderBottom: i < arr.length - 1 ? `1px solid ${T.line}` : 'none' }}>
+                    <div style={{ width: 145, flexShrink: 0, padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: T.inkSoft, ...fb, background: T.bgAlt }}>{k}</div>
+                    <div style={{ flex: 1, padding: '10px 14px', fontSize: 12.5, color: T.ink, ...fb, fontWeight: k === 'Risk' ? 700 : 400 }}>{v}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Explainable Risk Factors */}
+              {selEvent.riskFactors && (
+                <div>
+                  <div style={{ ...fb, fontSize: 11.5, fontWeight: 700, color: T.inkSoft, marginBottom: 8, letterSpacing: '0.04em' }}>WHY {rrs.label} RISK?</div>
+                  <div style={{ background: T.bgAlt, borderRadius: 10, padding: '10px 14px' }}>
+                    {selEvent.riskFactors.map(rf => (
+                      <div key={rf.name} className="flex justify-between items-center py-1">
+                        <span style={{ fontSize: 12.5, color: T.ink, ...fb }}>{rf.name}</span>
+                        <span style={{ fontSize: 12.5, color: T.ink, fontWeight: 700, ...fb }}>{rf.level}</span>
+                      </div>
+                    ))}
+                    <div className="flex justify-between items-center py-2 mt-2 border-t" style={{ borderColor: T.line }}>
+                      <span style={{ fontSize: 12.5, color: T.inkSoft, fontWeight: 700, ...fb }}>Overall:</span>
+                      <span style={{ fontSize: 12.5, color: rrs.c, fontWeight: 700, ...fb }}>{rrs.label} RISK</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Confidence */}
+              {selEvent.confidence && (
+                <div style={{ fontSize: 12.5, color: T.ink, ...fb }}>
+                  <strong>Prediction confidence:</strong> {selEvent.confidence}
+                </div>
+              )}
+
+              {/* Impact */}
+              <div style={{ fontSize: 12.5, color: T.ink, ...fb }}>
+                <strong>Expected impact:</strong><br/>
+                <span style={{ display: 'block', marginTop: 4 }}>{selEvent.expectedImpact}</span>
+              </div>
+
+              {/* Planning recommendation */}
+              <div style={{ background: T.spruceSoft, border: `1px solid ${T.spruce}22`, borderRadius: 10, padding: '14px 16px', marginTop: 16 }}>
+                <div className="flex items-center gap-2 mb-3">
+                  <Zap size={14} color={T.spruce} />
+                  <span style={{ ...fm, fontSize: 11, fontWeight: 700, color: T.spruce, letterSpacing: '0.06em' }}>RECOMMENDED ACTION</span>
+                </div>
+                <div style={{ fontSize: 13, color: T.ink, ...fb, lineHeight: 1.6 }}>{selEvent.recommendation}</div>
+              </div>
+
+              {/* Stockpile action for high-risk essential corridors */}
+              {selEvent.riskLevel === 'high' && selEvent.essentialCorridor && (
+                <div style={{ paddingTop: 8 }}>
+                  <button
+                    onClick={() => { setStockpileModal(selEvent); setSelEvent(null); }}
+                    style={{ width: '100%', padding: '12px', background: T.spruce, color: '#fff', borderRadius: 9, fontWeight: 700, fontSize: 13, ...fb, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                  >
+                    <Boxes size={15} /> VIEW STOCKPILE RECOMMENDATION
+                  </button>
+                </div>
+              )}
+
+              {/* Analyze Economic Impact action */}
+              <div style={{ paddingTop: selEvent.riskLevel === 'high' && selEvent.essentialCorridor ? 0 : 8 }}>
+                <button
+                  onClick={() => { if (setImpactEvent) setImpactEvent(selEvent); setSelEvent(null); setPage('economic'); }}
+                  style={{ width: '100%', padding: '12px', background: '#fff', border: `1.5px solid ${T.indigo}`, color: T.indigo, borderRadius: 9, fontWeight: 700, fontSize: 13, ...fb, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                >
+                  <TrendingUp size={15} /> ANALYZE ECONOMIC IMPACT
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      {/* ── Stockpile recommendation modal ── */}
+      <Modal
+        open={!!stockpileModal}
+        onClose={() => setStockpileModal(null)}
+        title="Predictive Stockpiling"
+        width={480}
+      >
+        {stockpileModal && (() => {
+          const sd = new Date(stockpileModal.startDate), ed = new Date(stockpileModal.endDate);
+          const periodStr = `${sd.getDate()}–${ed.getDate()} ${MONTH_NAMES[sd.getMonth()]} ${sd.getFullYear()}`;
+          return (
+            <div className="space-y-4">
+              <div style={{ ...fm, fontSize: 11, fontWeight: 700, color: T.violet, letterSpacing: '0.08em', textTransform: 'uppercase' }}>PREDICTIVE STOCKPILING</div>
+              <div style={{ border: `1px solid ${T.line}`, borderRadius: 10, overflow: 'hidden' }}>
+                {[
+                  ['Corridor',             stockpileModal.corridor],
+                  ['Affected region',      stockpileModal.region],
+                  ['Predicted disruption', periodStr],
+                  ['Risk level',           'HIGH'],
+                ].map(([k, v], i, arr) => (
+                  <div key={k} className="flex" style={{ borderBottom: i < arr.length - 1 ? `1px solid ${T.line}` : 'none' }}>
+                    <div style={{ width: 140, flexShrink: 0, padding: '9px 12px', fontSize: 11.5, fontWeight: 700, color: T.inkSoft, ...fb, background: T.bgAlt }}>{k}</div>
+                    <div style={{ flex: 1, padding: '9px 12px', fontSize: 12.5, color: T.ink, ...fb }}>{v}</div>
+                  </div>
+                ))}
+              </div>
+              <div style={{ background: T.violetSoft, border: `1px solid ${T.violet}22`, borderRadius: 10, padding: '12px 14px' }}>
+                <div className="flex items-center gap-2 mb-2">
+                  <Boxes size={14} color={T.violet} />
+                  <span style={{ ...fm, fontSize: 11, fontWeight: 700, color: T.violet, letterSpacing: '0.06em' }}>RECOMMENDATION</span>
+                </div>
+                <div style={{ fontSize: 13, color: T.ink, ...fb, lineHeight: 1.6 }}>{stockpileModal.recommendation}</div>
+              </div>
+              {setPage && (
+                <button
+                  onClick={() => { if (setStockpileEvent) setStockpileEvent(stockpileModal); setStockpileModal(null); setPage('stockpiling'); }}
+                  style={{ width: '100%', padding: '11px', background: T.violet, color: '#fff', borderRadius: 9, fontWeight: 700, fontSize: 13, ...fb, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                >
+                  <RouteIcon size={15} /> Open Predictive Stockpiling
+                </button>
+              )}
+            </div>
+          );
+        })()}
+      </Modal>
     </div>
   );
 }
 
-function StockpilingPage() {
+function StockpilingPage({ event }) {
+  const [authorized, setAuthorized] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const activeEvent = event || SP;
+  const isMockSP = !event;
+
+  const corridor = isMockSP ? activeEvent.corridor : activeEvent.corridor;
+  const closureProb = isMockSP ? activeEvent.closureProbability : (parseInt(activeEvent.confidence) || 85);
+  
+  let windowStr = "Unknown";
+  if (isMockSP) {
+    windowStr = activeEvent.window;
+  } else {
+    const sd = new Date(activeEvent.startDate);
+    const ed = new Date(activeEvent.endDate);
+    const days = Math.round((ed - sd) / (1000 * 60 * 60 * 24)) + 1;
+    windowStr = `${days} days`;
+  }
+
+  const medicine = isMockSP ? activeEvent.medicine : Math.floor(closureProb * 6.5);
+  const food = isMockSP ? activeEvent.food : (closureProb * 0.03).toFixed(1);
+  const fuel = isMockSP ? activeEvent.fuel : (closureProb * 0.02).toFixed(1);
+
+  const handleAuthorize = () => {
+    setLoading(true);
+    setTimeout(() => {
+      setLoading(false);
+      setAuthorized(true);
+    }, 1200);
+  };
+
   return (
     <div className="p-4 md:p-7 space-y-5">
       <SecHead eyebrow="Decision Support" title="Predictive Stockpiling" subtitle="AI-recommended pre-positioning of essential supplies ahead of predicted closures." />
       <Card style={{ borderLeft: `4px solid ${T.red}` }}>
         <div className="flex items-center justify-between flex-wrap gap-3">
-          <div><SevBadge level="Critical" /><span style={{ marginLeft: 8, ...fd, fontWeight: 700, fontSize: 16, color: T.ink }}>HIGH RISK CLOSURE - {SP.corridor}</span></div>
-          <div className="text-right"><div style={{ ...fd, fontSize: 28, fontWeight: 800, color: T.red }}>{SP.closureProbability}%</div><div style={{ fontSize: 11, color: T.inkFaint, ...fb }}>Closure probability</div></div>
+          <div><SevBadge level="Critical" /><span style={{ marginLeft: 8, ...fd, fontWeight: 700, fontSize: 16, color: T.ink }}>HIGH RISK CLOSURE - {corridor}</span></div>
+          <div className="text-right"><div style={{ ...fd, fontSize: 28, fontWeight: 800, color: T.red }}>{closureProb}%</div><div style={{ fontSize: 11, color: T.inkFaint, ...fb }}>Closure probability</div></div>
         </div>
-        <div style={{ fontSize: 12.5, color: T.inkSoft, ...fb, marginTop: 6 }}>Expected window: <strong style={{ color: T.ink }}>{SP.window}</strong></div>
+        <div style={{ fontSize: 12.5, color: T.inkSoft, ...fb, marginTop: 6 }}>Expected window: <strong style={{ color: T.ink }}>{windowStr}</strong></div>
       </Card>
       <div className="grid md:grid-cols-3 gap-3">
-        {[{ icon: Boxes, label: "Medicine", value: SP.medicine, unit: "units" }, { icon: Package, label: "Food", value: SP.food, unit: "tonnes" }, { icon: Fuel, label: "Fuel", value: SP.fuel, unit: "KL" }].map(({ icon: Icon, label, value, unit }) => (
+        {[{ icon: Boxes, label: "Medicine", value: medicine, unit: "units" }, { icon: Package, label: "Food", value: food, unit: "tonnes" }, { icon: Fuel, label: "Fuel", value: fuel, unit: "KL" }].map(({ icon: Icon, label, value, unit }) => (
           <Card key={label} pad={18}><div className="flex items-center gap-2 mb-2"><Icon size={16} color={T.spruce} /><span style={{ fontWeight: 700, fontSize: 13, color: T.inkSoft, ...fb }}>{label}</span></div><div style={{ ...fd, fontSize: 26, fontWeight: 700, color: T.ink }}>{value} <span style={{ fontSize: 14, fontWeight: 500, color: T.inkFaint }}>{unit}</span></div></Card>
         ))}
       </div>
       <Card style={{ background: T.spruceSoft }}>
         <div className="flex items-center gap-2 mb-2"><Zap size={16} color={T.spruce} /><span style={{ fontWeight: 700, fontSize: 13, color: T.spruce, ...fb }}>AI Recommendation</span></div>
-        <div style={{ fontSize: 13, color: T.ink, ...fb, lineHeight: 1.55 }}>{SP.recommendation}</div>
-        <button className="flex items-center gap-2 mt-4" style={{ background: T.spruce, color: "#fff", padding: "10px 18px", borderRadius: 10, fontWeight: 700, fontSize: 12.5, ...fb }}><PackageCheck size={15} />Authorize Pre-Positioning</button>
+        <div style={{ fontSize: 13, color: T.ink, ...fb, lineHeight: 1.55 }}>{activeEvent.recommendation}</div>
+        <button 
+          onClick={!authorized && !loading ? handleAuthorize : undefined}
+          className="flex items-center gap-2 mt-4 transition-all" 
+          style={{ 
+            background: authorized ? T.green : T.spruce, 
+            color: "#fff", 
+            padding: "10px 18px", 
+            borderRadius: 10, 
+            fontWeight: 700, 
+            fontSize: 12.5, 
+            opacity: loading ? 0.7 : 1,
+            ...fb 
+          }}>
+          {authorized ? (
+            <><CheckCircle2 size={15} /> Pre-Positioning Authorized</>
+          ) : loading ? (
+            <><RefreshCw size={15} className="animate-spin" /> Authorizing...</>
+          ) : (
+            <><PackageCheck size={15} /> Authorize Pre-Positioning</>
+          )}
+        </button>
       </Card>
     </div>
   );
 }
 
-function EconomicImpactPage() {
-  const e = EI, total = e.logistics + e.agri + e.medical + e.construction, fmt = (n) => "Rs." + n.toLocaleString("en-IN");
+function EconomicImpactPage({ event }) {
+  let e = EI;
+  if (event) {
+    const sd = new Date(event.startDate);
+    const ed = new Date(event.endDate);
+    const days = Math.max(1, Math.round((ed - sd) / (1000 * 60 * 60 * 24)) + 1);
+    const riskMult = event.riskLevel === 'high' ? 1.5 : event.riskLevel === 'medium' ? 1.0 : 0.6;
+    
+    // Base daily costs in INR
+    const baseLogistics = 450000;
+    const baseAgri = 550000;
+    const baseMedical = 120000;
+    const baseConstruction = 300000;
+
+    e = {
+      corridor: `${event.corridor} blockage`,
+      duration: `${days} days`,
+      logistics: Math.floor(baseLogistics * days * riskMult),
+      agri: Math.floor(baseAgri * days * riskMult),
+      medical: Math.floor(baseMedical * days * riskMult),
+      construction: Math.floor(baseConstruction * days * riskMult),
+    };
+  }
+
+  const total = e.logistics + e.agri + e.medical + e.construction, fmt = (n) => "Rs." + n.toLocaleString("en-IN");
   const pieData = [{ name: "Logistics", value: e.logistics, color: T.indigo }, { name: "Agricultural", value: e.agri, color: T.green }, { name: "Medical", value: e.medical, color: T.red }, { name: "Construction", value: e.construction, color: T.amber }];
+  
   return (
     <div className="p-4 md:p-7 space-y-5">
       <SecHead eyebrow="Impact Analytics" title="Economic Impact Estimator" subtitle="Quantifying losses caused by delays, spoilage and disruptions." />
@@ -1924,7 +2891,7 @@ function ReportsPage() {
   );
 }
 
-function OfflinePage({ online, setOnline }) {
+function OfflinePage({ online, setOnline, pendingReports, doSync }) {
   const [syncing, setSyncing] = useState(false), [synced, setSynced] = useState(false);
   const [reportCount, setReportCount] = useState(0);
   
@@ -1936,7 +2903,13 @@ function OfflinePage({ online, setOnline }) {
     if (online) loadCount();
   }, [online]);
 
-  const doSync = () => { setSyncing(true); setSynced(false); setTimeout(() => { setSyncing(false); setSynced(true); }, 800); };
+  const handleManualSync = async () => {
+    setSyncing(true);
+    setSynced(false);
+    await doSync();
+    setSyncing(false);
+    setSynced(true);
+  };
   
   return (
     <div className="p-4 md:p-7 space-y-5">
@@ -1960,14 +2933,14 @@ function OfflinePage({ online, setOnline }) {
         </button>
       </Card>
       <div className="grid grid-cols-3 gap-3">
-        <KPI icon={Clock} label="Pending Sync" value={online ? "0" : "1"} accent={T.amber} accentSoft={T.amberSoft} />
+        <KPI icon={Clock} label="Pending Sync" value={pendingReports.length.toString()} accent={T.amber} accentSoft={T.amberSoft} />
         <KPI icon={FileText} label="Saved Reports" value={reportCount} accent={T.indigo} accentSoft={T.indigoSoft} />
         <KPI icon={RefreshCw} label="Last Sync" value={online ? "Just now" : "Recently"} accent={T.spruce} accentSoft={T.spruceSoft} />
       </div>
       <Card>
         <div className="flex items-center justify-between">
-          <div><div style={{ ...fd, fontWeight: 700, fontSize: 14, color: T.ink }}>Sync queue</div><div style={{ fontSize: 12, color: T.inkSoft, ...fb }}>{online ? "0 reports waiting to upload" : "1 report waiting to upload"}</div></div>
-          <button onClick={doSync} disabled={!online} className="flex items-center gap-2" style={{ background: online ? T.spruce : T.graySoft, color: online ? "#fff" : T.inkFaint, padding: "9px 16px", borderRadius: 10, fontWeight: 700, fontSize: 12.5, ...fb }}>
+          <div><div style={{ ...fd, fontWeight: 700, fontSize: 14, color: T.ink }}>Sync queue</div><div style={{ fontSize: 12, color: T.inkSoft, ...fb }}>{pendingReports.length} reports waiting to upload</div></div>
+          <button onClick={handleManualSync} disabled={!online || pendingReports.length === 0} className="flex items-center gap-2" style={{ background: online && pendingReports.length > 0 ? T.spruce : T.graySoft, color: online && pendingReports.length > 0 ? "#fff" : T.inkFaint, padding: "9px 16px", borderRadius: 10, fontWeight: 700, fontSize: 12.5, ...fb }}>
             <RefreshCw size={14} />{syncing ? "Syncing..." : "Sync now"}
           </button>
         </div>
@@ -2073,6 +3046,8 @@ export default function RouteRakshakApp() {
   const [lang, setLang] = useState(() => localStorage.getItem("lang") || "en");
   const [langOpen, setLangOpen] = useState(false);
   const [selRoad, setSelRoad] = useState("r1"), [toast, setToast] = useState(false);
+  const [stockpileEvent, setStockpileEvent] = useState(null);
+  const [impactEvent, setImpactEvent] = useState(null);
   const langLabel = LANGS.find((l) => l.code === lang)?.label || "English";
   
   useEffect(() => {
@@ -2083,8 +3058,56 @@ export default function RouteRakshakApp() {
   }, [authed, role, page, lang]);
 
   const handleLogin = (r) => { setRole(r); setAuthed(true); setPage("dashboard"); };
+  const [toastMsg, setToastMsg] = useState("Incident report saved. Syncing when online.");
+  const [pendingReports, setPendingReports] = useState(() => {
+    try {
+      const q = localStorage.getItem("pendingReports");
+      return q ? JSON.parse(q) : [];
+    } catch (e) {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem("pendingReports", JSON.stringify(pendingReports));
+  }, [pendingReports]);
+
+  const queueReport = (payload) => {
+    setPendingReports(prev => [...prev, { ...payload, _id: Date.now() }]);
+  };
+
+  const processQueue = async () => {
+    if (pendingReports.length === 0) return;
+    try {
+      const payloads = pendingReports.map(r => {
+        const copy = { ...r };
+        delete copy._id;
+        return copy;
+      });
+      const { error } = await supabaseAdmin.from('reports').insert(payloads);
+      if (!error) {
+        setPendingReports([]);
+      } else {
+        console.error("Failed to sync queue:", error);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  useEffect(() => {
+    if (online && pendingReports.length > 0) {
+      processQueue();
+    }
+  }, [online]); // Auto-sync when coming online
+
   const handleLogout = () => { setAuthed(false); setPage("dashboard"); setMobileNavOpen(false); localStorage.removeItem("authed"); };
-  const handleSubmit = () => { setToast(true); setPage("offline"); setTimeout(() => setToast(false), 3000); };
+  const handleSubmit = (isOffline = false) => { 
+    setToastMsg(isOffline ? "Saved locally. Syncing when online." : "Report submitted successfully.");
+    setToast(true); 
+    setPage("offline"); 
+    setTimeout(() => setToast(false), 3000); 
+  };
   useEffect(() => {
     if (!authed) return;
     const ak = allowedKeys(role);
@@ -2156,16 +3179,16 @@ export default function RouteRakshakApp() {
       case "disruptions": return <DisruptionsPage />;
       case "predictions": return <PredictionsPage />;
       case "routes": return <RoutePlannerPage />;
-      case "stockpiling": return <StockpilingPage />;
+      case "stockpiling": return <StockpilingPage event={stockpileEvent} />;
       case "tracking": return <TrackingPage />;
-      case "incidents": return <IncidentReportingPage onSubmit={handleSubmit} />;
+      case "incidents": return <IncidentReportingPage onSubmit={handleSubmit} online={online} queueReport={queueReport} />;
       case "logistics": return <LogisticsPage />;
       case "alerts": return <AlertsPage />;
       case "analytics": return <AnalyticsPage />;
-      case "calendar": return <CalendarPage />;
-      case "economic": return <EconomicImpactPage />;
+      case "calendar": return <CalendarPage setPage={setPage} setStockpileEvent={setStockpileEvent} setImpactEvent={setImpactEvent} />;
+      case "economic": return <EconomicImpactPage event={impactEvent} />;
       case "reports": return <ReportsPage />;
-      case "offline": return <OfflinePage online={online} setOnline={setOnline} />;
+      case "offline": return <OfflinePage online={online} setOnline={setOnline} pendingReports={pendingReports} doSync={processQueue} />;
       case "profile": return <ProfilePage role={role} onLogout={handleLogout} />;
       case "settings": return <SettingsPage langLabel={langLabel} setLangOpen={setLangOpen} onLogout={handleLogout} />;
       case "more": return <MorePage setPage={setPage} role={role} />;
@@ -2184,7 +3207,7 @@ export default function RouteRakshakApp() {
       <MobileSheet open={mobileNavOpen} onClose={() => setMobileNavOpen(false)} page={page} setPage={setPage} role={role} onLogout={handleLogout} />
       <BottomNav page={page} setPage={setPage} onMore={() => setPage("more")} role={role} />
       <LangModal open={langOpen} onClose={() => setLangOpen(false)} lang={lang} setLang={setLang} />
-      <Toast message="Incident report saved. Syncing when online." show={toast} />
+      <Toast message={toastMsg} show={toast} />
     </div>
   );
 }

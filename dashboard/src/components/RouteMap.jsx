@@ -54,7 +54,7 @@ function MapEffect({ plannedRoute }) {
   return null;
 }
 
-export default function RouteMap({ height = 480, plannedRoute = null }) {
+export default function RouteMap({ height = 480, plannedRoute = null, vehicleMarker = null, riskMarker = null }) {
   const [segments, setSegments] = useState([]);
   const [dynamicPaths, setDynamicPaths] = useState({});
 
@@ -228,6 +228,27 @@ export default function RouteMap({ height = 480, plannedRoute = null }) {
              <strong>Planned Route</strong>
            </Popup>
         </Polyline>
+      )}
+      {/* Vehicle current-location marker */}
+      {vehicleMarker && vehicleMarker.lat && vehicleMarker.lng && (
+        <CircleMarker
+          center={[vehicleMarker.lat, vehicleMarker.lng]}
+          radius={10}
+          pathOptions={{ color: '#fff', weight: 3, fillColor: '#2565B0', fillOpacity: 1 }}
+        >
+          <Popup><strong>{vehicleMarker.label || 'Vehicle'}</strong></Popup>
+        </CircleMarker>
+      )}
+
+      {/* Risk-zone marker */}
+      {riskMarker && riskMarker.lat && riskMarker.lng && (
+        <CircleMarker
+          center={[riskMarker.lat, riskMarker.lng]}
+          radius={14}
+          pathOptions={{ color: '#C23B32', weight: 2, fillColor: '#C23B32', fillOpacity: 0.25 }}
+        >
+          <Popup><strong style={{ color: '#C23B32' }}>⚠ {riskMarker.label || 'High Risk Zone'}</strong></Popup>
+        </CircleMarker>
       )}
     </MapContainer>
   );
